@@ -83,3 +83,8 @@ Sources:
 - https://arxiv.org/abs/2304.13653 (DeepMind soccer, OP3)
 - https://arxiv.org/abs/2512.06571 (striker skills, reward table)
 - https://arxiv.org/abs/2606.11092 (RoboNaldo)
+
+## Watch training live
+1. Terminal A (train, saves a viewable robot every 100k steps): `PYTHONPATH=. .venv/bin/python scripts/train.py --stage 0 --steps 5000000 --name stage0`
+2. Terminal B (3D window, reloads the newest robot after every try): `PYTHONPATH=. .venv/bin/mjpython scripts/view.py --run runs/stage0`
+Start B after the first save appears in `runs/stage0/` (about a minute).

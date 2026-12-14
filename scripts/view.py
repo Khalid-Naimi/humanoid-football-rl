@@ -2,6 +2,9 @@
 
   .venv/bin/mjpython scripts/view.py                    # zero action (standing)
   .venv/bin/mjpython scripts/view.py --run runs/run     # a trained robot
+
+With --run, the newest saved robot is reloaded after every try, so you can
+watch it improve while train.py is still running.
 """
 import argparse
 import time
@@ -10,6 +13,7 @@ from pathlib import Path
 import mujoco.viewer
 import numpy as np
 
+from humanoid_football.checkpoint import snapshot_time
 from humanoid_football.env import FootballEnv
 
 
@@ -31,12 +35,17 @@ def main():
     obs, _ = env.reset()
     act = load_policy(args.run, env) if args.run else (
         lambda _obs: np.zeros(env.nu))
+    loaded_at = snapshot_time(args.run) if args.run else None
     with mujoco.viewer.launch_passive(env.model, env.data) as viewer:
         while viewer.is_running():
             start = time.time()
             obs, _, term, trunc, _ = env.step(act(obs))
             if term or trunc:
                 obs, _ = env.reset()
+                newest = snapshot_time(args.run) if args.run else None
+                if newest != loaded_at:
+                    act, loaded_at = load_policy(args.run, env), newest
+                    print("loaded newer robot")
             viewer.sync()
             time.sleep(max(0.0, env.dt - (time.time() - start)))
 
