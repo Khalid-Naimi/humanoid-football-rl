@@ -51,3 +51,7 @@ Sources:
 - https://pmc.ncbi.nlm.nih.gov/articles/PMC4689850/table/T1
 - https://bionumbers.hms.harvard.edu/bionumber.aspx?id=109721
 - https://unitree.com/h1
+
+## Look (v3)
+Human-look meshes (head with face and hair, shaped limbs, calves, hands with 5 fingers, red shirt, white shorts, socks, boots) are generated in code (`humanoid_football/body_mesh.py`), visual only. Physics still uses the hidden simple shapes, so training speed is unchanged. Hand fingers are drawn but do not move yet.
+Pictures: `PYTHONPATH=. .venv/bin/python scripts/snapshot_close.py runs/close.png 150`

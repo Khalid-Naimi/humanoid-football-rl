@@ -15,11 +15,9 @@ rotations about x and z are mirrored (range flipped).
 import math
 from dataclasses import dataclass
 
-AXIS_VECTOR = {"x": "1 0 0", "y": "0 1 0", "z": "0 0 1"}
+from humanoid_football.body_mesh import BLACK, RED, SKIN, WHITE, geoms_xml
 
-# colours
-RED, WHITE, SKIN, BLACK = ("0.85 0.1 0.1 1", "0.95 0.95 0.95 1",
-                           "0.9 0.7 0.55 1", "0.1 0.1 0.1 1")
+AXIS_VECTOR = {"x": "1 0 0", "y": "0 1 0", "z": "0 0 1"}
 
 BODY_HEIGHT, BODY_MASS = 1.75, 78.0
 
@@ -120,15 +118,19 @@ class RobotBuilder:
 <body name="thigh_{tag}" pos="0 {s * HIP_Y} {HIP_Z}">
   {self.joints(HIP, s)}
   <geom name="thigh_{tag}" type="capsule" fromto="0 0 0 0 0 {-THIGH}" size="0.065" mass="{mass('thigh')}" rgba="{WHITE}"/>
+  {geoms_xml("thigh", tag)}
   <body name="shank_{tag}" pos="0 0 {-THIGH}">
     {self.joints(KNEE, s)}
     <geom name="shank_{tag}" type="capsule" fromto="0 0 0 0 0 {-SHANK}" size="0.05" mass="{mass('shank')}" rgba="{WHITE}"/>
+  {geoms_xml("shank", tag)}
     <body name="foot_{tag}" pos="0 0 {-SHANK}">
       {self.joints(ANKLE, s)}
       <geom name="foot_{tag}" type="box" pos="0.035 0 -0.045" size="0.095 0.045 0.035" mass="{mass('foot')}" friction="1.2 0.01 0.001" rgba="{BLACK}"/>
+  {geoms_xml("foot", tag)}
       <body name="toe_{tag}" pos="0.13 0 -0.05">
         {self.joints(TOE, s)}
         <geom name="toe_{tag}" type="box" pos="0.035 0 0" size="0.035 0.045 0.03" mass="{mass('toe')}" friction="1.2 0.01 0.001" rgba="{BLACK}"/>
+  {geoms_xml("toe", tag)}
       </body>
     </body>
   </body>
@@ -141,12 +143,15 @@ class RobotBuilder:
 <body name="upper_arm_{tag}" pos="{x} {s * y} {z}">
   {self.joints(SHOULDER_J, s)}
   <geom name="upper_arm_{tag}" type="capsule" fromto="0 0 0 0 0 {-UPPER_ARM}" size="0.05" mass="{mass('upper_arm')}" rgba="{RED}"/>
+  {geoms_xml("upper_arm", tag)}
   <body name="forearm_{tag}" pos="0 0 {-UPPER_ARM}">
     {self.joints(ELBOW + FOREARM_J, s)}
     <geom name="forearm_{tag}" type="capsule" fromto="0 0 0 0 0 {-FOREARM}" size="0.04" mass="{mass('forearm')}" rgba="{SKIN}"/>
+  {geoms_xml("forearm", tag)}
     <body name="hand_{tag}" pos="0 0 {-FOREARM}">
       {self.joints(WRIST, s)}
       <geom name="hand_{tag}" type="box" pos="0 0 {-HAND / 2}" size="0.02 0.045 {HAND / 2}" mass="{mass('hand')}" rgba="{SKIN}"/>
+  {geoms_xml("hand", tag)}
     </body>
   </body>
 </body>"""
@@ -157,6 +162,7 @@ class RobotBuilder:
   {self.joints(NECK)}
   <geom name="neck" type="capsule" fromto="0 0 0 0 0 0.07" size="0.045" mass="{mass('neck')}" rgba="{SKIN}"/>
   <geom name="head" type="sphere" pos="0 0 0.16" size="0.105" mass="{mass('head')}" rgba="{SKIN}"/>
+  {geoms_xml("head")}
 </body>"""
 
     def torso(self):
@@ -164,6 +170,7 @@ class RobotBuilder:
 <body name="torso" pos="0 0 {WAIST_Z}">
   {self.joints(WAIST)}
   <geom name="torso" type="ellipsoid" pos="0 0 0.22" size="0.10 0.17 0.27" mass="{mass('torso')}" rgba="{RED}"/>
+  {geoms_xml("torso")}
   {self.head()}
   {self.arm(1)}
   {self.arm(-1)}
@@ -175,6 +182,7 @@ class RobotBuilder:
 <body name="pelvis" pos="0 0 {PELVIS_START_Z}" childclass="robot">
   <freejoint name="root"/>
   <geom name="pelvis" type="ellipsoid" pos="0 0 0.03" size="0.09 0.16 0.10" mass="{mass('pelvis')}" rgba="{WHITE}"/>
+  {geoms_xml("pelvis")}
   {self.torso()}
   {self.leg(1)}
   {self.leg(-1)}
