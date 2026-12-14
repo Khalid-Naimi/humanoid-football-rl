@@ -7,6 +7,7 @@ import numpy as np
 
 GOAL_BONUS = 100.0
 FALL_PENALTY = -10.0
+OUT_PENALTY = -5.0     # ball or player left the pitch
 
 
 def stand_reward(upright, pelvis_z, effort):

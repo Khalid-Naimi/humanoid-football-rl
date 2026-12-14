@@ -48,3 +48,27 @@ def test_every_stage_runs(stage):
     env.reset(seed=1)
     for _ in range(5):
         env.step(env.action_space.sample())
+
+
+def test_ball_out_ends_episode_with_penalty():
+    env = FootballEnv(stage=2)
+    env.reset(seed=0)
+    env.unwrapped.put_ball((0.0, 11.0, 0.11), (0.0, 0.0, 0.0))
+    _, reward, term, trunc, info = env.step(np.zeros(env.action_space.shape))
+    assert (term or trunc) and info["ball_out"] and reward < 0.5
+
+
+def test_player_leaving_pitch_ends_episode():
+    env = FootballEnv(stage=1)
+    env.reset(seed=0)
+    env.unwrapped.data.qpos[:2] = [0.0, 12.5]
+    _, _, term, trunc, info = env.step(np.zeros(env.action_space.shape))
+    assert (term or trunc) and info["player_out"]
+
+
+def test_stage_zero_ignores_boundaries():
+    env = FootballEnv(stage=0)
+    env.reset(seed=0)
+    env.unwrapped.put_ball((0.0, 11.0, 0.11), (0.0, 0.0, 0.0))
+    _, _, _, _, info = env.step(np.zeros(env.action_space.shape))
+    assert not info["ball_out"]

@@ -114,3 +114,17 @@ def ball_in_goal(pos, pitch_length):
     if inside_mouth and x < -pitch_length / 2:
         return -1
     return 0
+
+
+def ball_out(pos, pitch_length, pitch_width):
+    """True when the whole ball is over a line (goal mouth does not count)."""
+    x, y, _ = pos
+    over = (abs(x) > pitch_length / 2 + BALL_RADIUS
+            or abs(y) > pitch_width / 2 + BALL_RADIUS)
+    return bool(over and ball_in_goal(pos, pitch_length) == 0)
+
+
+def player_out(pelvis_pos, pitch_length, pitch_width):
+    """True when the player's hips are beyond a touchline or goal line."""
+    return bool(abs(pelvis_pos[0]) > pitch_length / 2
+                or abs(pelvis_pos[1]) > pitch_width / 2)

@@ -55,3 +55,7 @@ Sources:
 ## Look (v3)
 Human-look meshes (head with face and hair, shaped limbs, calves, hands with 5 fingers, red shirt, white shorts, socks, boots) are generated in code (`humanoid_football/body_mesh.py`), visual only. Physics still uses the hidden simple shapes, so training speed is unchanged. Hand fingers are drawn but do not move yet.
 Pictures: `PYTHONPATH=. .venv/bin/python scripts/snapshot_close.py runs/close.png 150`
+
+## Rules
+- Out of bounds (stage 1+): ball fully over a line (not in goal) or player's hips over a line ends the episode with -5 points. Stage 0 ignores it.
+- Later: fouls, handball, offside, kick-off (not built).

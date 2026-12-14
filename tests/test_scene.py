@@ -41,3 +41,13 @@ def test_pitch_size_follows_arguments(model):
     ((10.0, 0.0, 0.2), 0), ((15.5, 5.0, 0.2), 0), ((15.5, 0.0, 3.0), 0)])
 def test_ball_in_goal(pos, expected):
     assert ball_in_goal(pos, 30.0) == expected
+
+
+@pytest.mark.parametrize("pos,expected", [
+    ((0.0, 0.0, 0.11), False), ((14.9, 9.9, 0.11), False),
+    ((0.0, 10.2, 0.11), True), ((-15.3, 8.0, 0.11), True),
+    ((15.5, 0.0, 0.11), False),       # inside goal mouth is a goal, not out
+    ((15.5, 6.0, 0.11), True)])
+def test_ball_out_of_bounds(pos, expected):
+    from humanoid_football.scene import ball_out
+    assert ball_out(pos, 30.0, 20.0) == expected

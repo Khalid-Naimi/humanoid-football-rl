@@ -5,7 +5,8 @@ import numpy as np
 from gymnasium import spaces
 
 from humanoid_football import rewards
-from humanoid_football.scene import BALL_RADIUS, ball_in_goal, build_model
+from humanoid_football.scene import (BALL_RADIUS, ball_in_goal, ball_out,
+                                     build_model, player_out)
 
 FALL_HEIGHT = 0.55      # pelvis lower than this = fallen
 FALL_UPRIGHT = 0.4      # torso more tilted than this = fallen
@@ -133,16 +134,18 @@ class FootballEnv(gym.Env):
             mujoco.mj_step(self.model, self.data)
         self.steps += 1
         reward, terminated, info = self._score(action)
-        truncated = self.steps >= self.max_steps or self._ball_lost()
+        truncated = self.steps >= self.max_steps
         self.last_action = action
         return (self._observe(action), reward, terminated,
                 bool(truncated and not terminated), info)
 
-    def _ball_lost(self):
+    def _out_of_bounds(self):
+        """(ball_out, player_out): boundary rule, active from stage 1."""
         if self.stage < 1:
-            return False
-        x, y, _ = self._ball_pos()
-        return abs(x) > self.length / 2 + 1 or abs(y) > self.width / 2 + 1
+            return False, False
+        return (ball_out(self._ball_pos(), self.length, self.width),
+                player_out(self.data.xpos[self.pelvis], self.length,
+                           self.width))
 
     def _fallen(self):
         return (self.data.xpos[self.pelvis][2] < FALL_HEIGHT
@@ -166,6 +169,11 @@ class FootballEnv(gym.Env):
         if goal:
             reward += rewards.GOAL_BONUS
         fell = self._fallen()
+        ball_gone, player_gone = self._out_of_bounds()
         if fell:
             reward += rewards.FALL_PENALTY
-        return reward, bool(goal or fell), {"goal": bool(goal), "fell": fell}
+        if ball_gone or player_gone:
+            reward += rewards.OUT_PENALTY
+        info = {"goal": bool(goal), "fell": fell, "ball_out": ball_gone,
+                "player_out": player_gone}
+        return reward, bool(goal or fell or ball_gone or player_gone), info
