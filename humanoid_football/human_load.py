@@ -13,6 +13,8 @@ import numpy as np
 
 ASSET_DIR = Path(__file__).resolve().parent.parent / "assets" / "makehuman"
 FILES = ("base.obj", "default.mhskel", "default_weights.mhw")
+RACES = ("african", "asian", "caucasian")      # blended equally, like MakeHuman
+GENDER = "male"
 BODY_HEIGHT = 1.75
 
 
@@ -23,8 +25,31 @@ class Bone:
     parent: str | None
 
 
+def target_files(gender=GENDER):
+    return [f"targets/{race}-{gender}-young.target" for race in RACES]
+
+
 def assets_available(folder=ASSET_DIR):
-    return all((Path(folder) / name).exists() for name in FILES)
+    needed = list(FILES) + target_files()
+    return all((Path(folder) / name).exists() for name in needed)
+
+
+def read_target(path, count):
+    """Per-vertex offsets (dx, dy, dz) from a MakeHuman .target file."""
+    offsets = np.zeros((count, 3))
+    with open(path) as handle:
+        for line in handle:
+            if line.strip() and not line.startswith("#"):
+                parts = line.split()
+                offsets[int(parts[0])] = [float(x) for x in parts[1:4]]
+    return offsets
+
+
+def apply_gender(verts, folder, gender=GENDER):
+    """Base mesh + average of the three race targets for the gender."""
+    shift = sum(read_target(Path(folder) / name, len(verts))
+                for name in target_files(gender))
+    return verts + shift / len(RACES)
 
 
 def read_obj(path):
@@ -84,6 +109,7 @@ def load_human(folder=ASSET_DIR):
     """Everything in robot coordinates: verts, quads, bones, weights."""
     folder = Path(folder)
     verts, quads = read_obj(folder / "base.obj")
+    verts = apply_gender(verts, folder)          # also moves skeleton helpers
     bones = read_skeleton(folder / "default.mhskel", verts)
     frame = make_frame(verts, quads, bones)
     robot_bones = {n: Bone(frame.points(b.head), frame.points(b.tail), b.parent)

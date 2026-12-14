@@ -100,3 +100,6 @@ Start B after the first save appears in `runs/stage0/` (about a minute).
 - Physics shapes (hidden) are fitted to the mesh; robot parts now collide with each other (arm-torso, arm-leg, leg-leg, hand-body). Arm vs torso needed explicit contact pairs because MuJoCo skips parent-child pairs by default.
 - Tests: no contact when standing; arm pushed into the torso sinks less than 3 cm.
 - Stage 0 policy trained on the old body must be retrained (new mass and shape).
+
+## Male body (v5)
+Gender: male. MakeHuman male shape = base mesh + average of the three male race targets (african, asian, caucasian, young). Files fetched by `scripts/fetch_human_mesh.py` (SHA-256 checked, CC0). Shoulders now wider than hips (test: ratio over 1.6, width over 0.37 m).

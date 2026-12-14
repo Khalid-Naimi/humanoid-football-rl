@@ -19,7 +19,7 @@ from humanoid_football.human_segments import (LABEL, paint_segment,
 ARM_SEGMENTS = ("upper_arm", "forearm", "hand")
 LIMB_CHILD = {"thigh": "shank", "shank": "foot", "upper_arm": "forearm",
               "forearm": "hand"}
-PLUGGED = {"thigh": 1.1, "shank": 1.0, "upper_arm": 1.25, "forearm": 0.95,
+PLUGGED = {"thigh": 0.8, "shank": 1.0, "upper_arm": 1.25, "forearm": 0.95,
            "hand": 0.95}                    # ball size vs limb radius
 RINGS = ("torso", "head")                  # waist and neck fillers
 FIT = {"torso": 0.85, "pelvis": 0.9, "hand": 0.9, "foot": 1.0, "toe": 1.0}
@@ -106,8 +106,8 @@ def joint_plug(points, scale):
 def ring_plug(points):
     """Short filler tube across the waist / neck opening."""
     near = points[np.abs(points[:, 2]) < 0.03]
-    low, high = near[:, :2].min(axis=0), near[:, :2].max(axis=0)
-    centre, half = (low + high) / 2, (high - low) / 2 * 0.95
+    centre = np.median(near[:, :2], axis=0)
+    half = np.percentile(np.abs(near[:, :2] - centre), 60, axis=0)
     return loft([(-0.04, half[0], half[1], centre[0], centre[1]),
                  (0.03, half[0], half[1], centre[0], centre[1])])
 

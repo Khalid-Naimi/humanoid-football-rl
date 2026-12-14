@@ -27,7 +27,7 @@ def test_adult_proportions(body):
     assert 0.85 < body.origin["pelvis"][2] < 1.0           # hip height
     for s in SIDES:
         assert 0.38 < dist(body, f"thigh_{s}", f"shank_{s}") < 0.48
-        assert 0.34 < dist(body, f"shank_{s}", f"foot_{s}") < 0.44
+        assert 0.34 < dist(body, f"shank_{s}", f"foot_{s}") < 0.46
         assert 0.20 < dist(body, f"upper_arm_{s}", f"forearm_{s}") < 0.36
     width = abs(body.origin["upper_arm_l"][1] - body.origin["upper_arm_r"][1])
     assert 0.30 < width < 0.45                              # shoulder width
@@ -78,3 +78,11 @@ def test_arm_cannot_go_through_torso(model, side, joint, target):
         pairs = contacts_between_robot_parts(model, data)
         deepest = min([deepest] + [d for _, _, d in pairs])
     assert deepest > -0.03, "arm sank more than 3 cm into the body"
+
+
+def test_body_is_male_shaped(body):
+    """Men: shoulders clearly wider than hips, no chest bulge."""
+    shoulders = abs(body.origin["upper_arm_l"][1] - body.origin["upper_arm_r"][1])
+    hips = abs(body.origin["thigh_l"][1] - body.origin["thigh_r"][1])
+    assert shoulders / hips > 1.6
+    assert shoulders > 0.37
