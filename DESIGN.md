@@ -103,3 +103,11 @@ Start B after the first save appears in `runs/stage0/` (about a minute).
 
 ## Male body (v5)
 Gender: male. MakeHuman male shape = base mesh + average of the three male race targets (african, asian, caucasian, young). Files fetched by `scripts/fetch_human_mesh.py` (SHA-256 checked, CC0). Shoulders now wider than hips (test: ratio over 1.6, width over 0.37 m).
+
+## Overnight run (all stages automatic)
+`scripts/run_stages.sh` waits for stage 0, then trains stage 1 (40M steps), stage 2 (60M), stage 3 (100M), each resuming the previous one. Estimated 5-7 hours at ~8-10k steps/s (unverified). Kept awake with `caffeinate -i -s` (needs power plugged in, lid open).
+- Progress: `cat runs/pipeline.log`
+- Latest numbers: `grep -E "ep_len_mean|ep_rew_mean|total_timesteps" runs/stage1_train.log | tail -3`
+- Watch: `PYTHONPATH=. .venv/bin/mjpython scripts/view.py --run runs/stage1 --stage 1` (use the stage that is running)
+- A robot is saved every 100k steps, so nothing is lost if it stops.
+- Stop everything: `pkill -f run_stages.sh; pkill -f scripts/train.py`
