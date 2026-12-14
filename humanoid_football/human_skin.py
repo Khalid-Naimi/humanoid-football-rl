@@ -226,8 +226,8 @@ def shirt_layer(src, ctx):
                             [plane(-axis, -(origin @ axis + SLEEVE))]))
 
     def thickness(s, idx):
-        body = 0.009 + 0.010 * ramp(ctx["hip_z"] + 0.22 - s.posed[idx, 2], 0.0, 0.26)
-        arm = 0.008 + 0.010 * sleeve_progress(s, idx, ctx)
+        body = 0.024 + 0.026 * ramp(ctx["hip_z"] + 0.22 - s.posed[idx, 2], 0.0, 0.26)
+        arm = 0.018 + 0.028 * sleeve_progress(s, idx, ctx)
         return np.where(np.char.startswith(s.vseg[idx].astype(str), "upper_arm"),
                         arm, body)
     return cloth_layer(src, "shirt", RED, pieces, along(thickness, 0.7))
