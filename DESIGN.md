@@ -118,3 +118,9 @@ Gender: male. MakeHuman male shape = base mesh + average of the three male race 
 - Code: `human_skin.py` (layers), `skin_xml.py` (XML), lighting in `scene.py` (tilted lights: the old overhead light put a head-shaped shadow on the chest).
 - Safety: `tests/test_physics_fingerprint.py` hashes mass, joints, motors and collision shapes. Looks can change freely, a physics change fails the test (then retraining is needed).
 - Not done / known: boots are one black shell with toes; no numbers or badges; hands/fingers move only as one block; shirt does not simulate cloth (it follows the body).
+
+## Kit v7: Morocco home colours
+- Red jersey and red socks, green V-collar, sleeve cuffs, shorts and sock tops, gold line at the shorts hem (colours matched to press photos of the 2026 PUMA home kit; sources disagree on shorts, green and red both reported). Change `SHIRT`, `SHORTS`, `SOCKS` at the top of `human_skin.py` to try another kit.
+- Not copied on purpose: federation crest, sponsor and maker logos (trademarks), exact print patterns.
+- Cloth is subdivided once (4x rows) so thin trim bands and hems stay clean.
+- Known flaws: a few small spikes at the back of the collar; boots are one black shape.

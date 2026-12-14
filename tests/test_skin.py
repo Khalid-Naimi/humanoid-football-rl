@@ -27,12 +27,13 @@ def rendered_skin(model, data, index):
 
 
 def test_skin_and_kit_layers_exist(model, layers):
-    assert model.nskin == len(layers) == 6
-    assert {"skin", "shirt", "shorts", "socks", "boots", "hair"} == set(layers)
+    assert model.nskin == len(layers)
+    assert {"skin", "shirt", "collar", "cuffs", "shorts", "shorts_hem", "socks",
+            "socks_top", "boots", "hair"} == set(layers)
 
 
 def test_kit_has_five_colours(layers):
-    assert len({layer.rgba for layer in layers.values()}) >= 5
+    assert len({layer.rgba for layer in layers.values()}) >= 6   # red, green, gold, skin...
 
 
 def test_collision_shapes_stay_hidden_and_mass_unchanged(model):
