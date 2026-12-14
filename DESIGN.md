@@ -59,3 +59,27 @@ Pictures: `PYTHONPATH=. .venv/bin/python scripts/snapshot_close.py runs/close.pn
 ## Rules
 - Out of bounds (stage 1+): ball fully over a line (not in goal) or player's hips over a line ends the episode with -5 points. Stage 0 ignores it.
 - Later: fouls, handball, offside, kick-off (not built).
+
+## Training research (what the papers use vs what we use)
+Caveat: numbers marked * came from a model-made summary of the paper, not verbatim text. Check before relying on them.
+
+| Topic | Research | Ours |
+|-------|----------|------|
+| Standard humanoid reward (Gymnasium Humanoid-v5, verbatim) | healthy 5.0, forward 1.25, control cost 0.1, contact cost 5e-7, ends if torso z outside 1.0-2.0 | alive 0.5 + upright + height, effort -0.3, fall -10 |
+| Control rate and action | 40-50 Hz, joint position targets (DeepMind OP3, Booster T1, Unitree G1) | 50 Hz, position targets (same) |
+| Staged training | chase ball, then kick, then self-play; end-to-end from scratch gave degenerate results (DeepMind) | stages 0-3, then rules and opponents |
+| Ball speed reward | weight 4.0 capped at 6 m/s (striker paper) | cap 6 m/s (weight 0.5, tune later) |
+| Smooth actions | action-rate penalty in every paper (-1.0, -0.1) | added, weight 0.1 |
+| Torque penalty | -2e-4 (striker), -2e-7 (RoboNaldo)* | effort -0.3 (normalised) |
+| Goal reward | DeepMind +1000 vs 0.05 per-step terms; RoboNaldo burst 300* | +100 |
+| PPO | gamma 0.99, lambda 0.95, clip 0.2, entropy 0.001, lr 2e-5 adaptive, 4096 envs* | gamma 0.99, lambda 0.95, clip 0.2, entropy 0.001, 8 envs |
+| Training length | DeepMind: 2.4e8 steps get-up, 2e9 soccer (GPU cluster); ours ~1e7-1e8 realistic on this Mac | |
+| Robustness (later) | friction 0.5-1.0, joint offset +-2.9 deg, sensor delay 10-50 ms, random pushes (DeepMind) | not added yet |
+
+Conclusion: reward shape is standard, exact weights are tuned per robot, so ours stay "starting guesses" until we watch stage 0 train.
+
+Sources:
+- https://gymnasium.farama.org/environments/mujoco/humanoid/
+- https://arxiv.org/abs/2304.13653 (DeepMind soccer, OP3)
+- https://arxiv.org/abs/2512.06571 (striker skills, reward table)
+- https://arxiv.org/abs/2606.11092 (RoboNaldo)

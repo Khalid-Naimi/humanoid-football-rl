@@ -8,6 +8,8 @@ import numpy as np
 GOAL_BONUS = 100.0
 FALL_PENALTY = -10.0
 OUT_PENALTY = -5.0     # ball or player left the pitch
+KICK_SPEED_CAP = 6.0   # m/s; striker papers cap ball-speed reward near 6
+SMOOTH_WEIGHT = 0.1    # action-rate penalty, used by all cited papers
 
 
 def stand_reward(upright, pelvis_z, effort):
@@ -25,12 +27,18 @@ def kick_reward(ball_vel, ball_pos, goal_pos):
     """Points for ball speed toward the goal (m/s, clipped)."""
     direction = np.asarray(goal_pos) - np.asarray(ball_pos)
     direction = direction / (np.linalg.norm(direction) + 1e-8)
-    return 0.5 * float(np.clip(np.dot(ball_vel, direction), 0.0, 10.0))
+    return 0.5 * float(np.clip(np.dot(ball_vel, direction), 0.0, KICK_SPEED_CAP))
 
 
-def step_reward(stage, stand, approach, kick):
+def smoothness_penalty(action, last_action):
+    """Cost of changing motor targets abruptly (smooth = real-robot friendly)."""
+    diff = np.asarray(action) - np.asarray(last_action)
+    return SMOOTH_WEIGHT * float(np.mean(diff ** 2))
+
+
+def step_reward(stage, stand, approach, kick, smooth):
     """Add up the rules active in this stage."""
-    total = stand
+    total = stand - smooth
     if stage >= 1:
         total += approach
     if stage >= 2:

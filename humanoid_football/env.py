@@ -162,7 +162,8 @@ class FootballEnv(gym.Env):
             rewards.stand_reward(self._upright(), pelvis_z, effort),
             rewards.approach_reward(self.prev_dist, dist, self.dt),
             rewards.kick_reward(self._ball_vel(), self._ball_pos(),
-                                self.goal_pos))
+                                self.goal_pos),
+            rewards.smoothness_penalty(action, self.last_action))
         self.prev_dist = dist
         goal = self.stage >= 3 and ball_in_goal(self._ball_pos(),
                                                 self.length) == 1

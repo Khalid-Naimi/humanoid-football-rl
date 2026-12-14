@@ -28,7 +28,9 @@ def main():
     else:
         env = VecNormalize(env, norm_obs=True, norm_reward=True)
         model = PPO("MlpPolicy", env, device="cpu", verbose=1,
-                    tensorboard_log=None, n_steps=1024, batch_size=1024)
+                    tensorboard_log=None, n_steps=1024, batch_size=1024,
+                    gamma=0.99, gae_lambda=0.95, clip_range=0.2,
+                    ent_coef=0.001)
     model.learn(total_timesteps=args.steps, reset_num_timesteps=not args.resume)
     model.save(out / "model")
     env.save(out / "vecnorm.pkl")
