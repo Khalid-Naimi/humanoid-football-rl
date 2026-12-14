@@ -17,7 +17,6 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from humanoid_football.body_mesh import geoms_xml
 from humanoid_football.human_body import human_body
 from humanoid_football.human_segments import split_side
 
@@ -161,7 +160,7 @@ class RobotBuilder:
                          for c in CHILDREN.get(segment, []))
         return (f'<body name="{segment}" {self.placement(segment, parent)}'
                 f'{childclass}>\n{joints}\n{self.collider_xml(segment)}\n'
-                f'{geoms_xml(base, side)}\n{kids}\n</body>')
+                f'{kids}\n</body>')
 
 
 def build_robot():

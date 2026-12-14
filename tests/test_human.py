@@ -40,16 +40,6 @@ def test_legs_and_arms_are_symmetric(body):
         assert left[2] == pytest.approx(right[2], abs=0.02)
 
 
-def test_every_segment_has_a_dense_mesh(body):
-    for seg, parts in body.parts.items():
-        assert sum(len(m.faces) for m, _ in parts.values()) > 40, seg
-
-
-def test_clothes_and_skin_colours_present(body):
-    colours = {rgba for parts in body.parts.values() for _, rgba in parts.values()}
-    assert len(colours) >= 5          # skin, shirt, shorts, boots, hair
-
-
 def contacts_between_robot_parts(model, data):
     pairs = []
     for c in data.contact[:data.ncon]:

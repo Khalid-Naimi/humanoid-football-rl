@@ -12,8 +12,7 @@ env.reset(seed=1)
 env.data.qpos[:2] = [0, 0]
 env.put_ball((5, 5, 0.11))
 model = env.model
-robot_geoms = model.geom_group == 1
-model.geom_rgba[robot_geoms, 3] = 0.35          # see-through body
+model.skin_rgba[:, 3] = 0.35                    # see-through body
 model.vis.scale.jointlength, model.vis.scale.jointwidth = 0.9, 0.12
 option = mujoco.MjvOption()
 option.flags[mujoco.mjtVisFlag.mjVIS_JOINT] = True

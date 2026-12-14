@@ -91,7 +91,7 @@ Start B after the first save appears in `runs/stage0/` (about a minute).
 
 ## Look v4: real human mesh (MakeHuman, CC0)
 - Body = MakeHuman base mesh (19k points, full skeleton, skin weights), straightened from A-pose to a standing pose, cut per bone and attached to the 34 joints. Joint positions and limb lengths now come from the mesh, so look and physics match.
-- Kit colours (red shirt, white shorts and socks, black boots, dark hair) are cut along exact planes. Small balls fill joint gaps (hip, knee, shoulder, elbow, wrist, waist, neck).
+- (Replaced by v6 below: rigid cut parts and joint balls are gone.)
 - Files live in `assets/` (not in git). Get them with `PYTHONPATH=. .venv/bin/python scripts/fetch_human_mesh.py` (checks SHA-256).
 - Source: https://github.com/makehumancommunity/makehuman (assets CC0 1.0, confirmed in LICENSE and the file headers).
 - Known limits: base mesh is androgynous (chest visible), rigid parts (no soft-tissue bulging), small gaps at extreme waist bends, fingers do not move.
@@ -111,3 +111,10 @@ Gender: male. MakeHuman male shape = base mesh + average of the three male race 
 - Watch: `PYTHONPATH=. .venv/bin/mjpython scripts/view.py --run runs/stage1 --stage 1` (use the stage that is running)
 - A robot is saved every 100k steps, so nothing is lost if it stops.
 - Stop everything: `pkill -f run_stages.sh; pkill -f scripts/train.py`
+
+## Look v6: smooth skin and loose kit (display only)
+- One skin that bends like a real body: MuJoCo `<skin>` with the MakeHuman skin weights, so no gaps at hips, knees, shoulders or neck. No rigid cut parts any more.
+- Kit = loose shells over the skin, each its own skin layer: V-neck red jersey with sleeves, baggy white shorts (flare towards the hem), long white socks, black boots, short hair. Hems are cut on exact lines (rim points slide onto the cut, then smoothed) and have thickness.
+- Code: `human_skin.py` (layers), `skin_xml.py` (XML), lighting in `scene.py` (tilted lights: the old overhead light put a head-shaped shadow on the chest).
+- Safety: `tests/test_physics_fingerprint.py` hashes mass, joints, motors and collision shapes. Looks can change freely, a physics change fails the test (then retraining is needed).
+- Not done / known: boots are one black shell with toes; no numbers or badges; hands/fingers move only as one block; shirt does not simulate cloth (it follows the body).

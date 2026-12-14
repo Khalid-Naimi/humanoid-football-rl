@@ -1,8 +1,8 @@
 """Pitch, goals and ball, plus the full MuJoCo scene (robot included)."""
 import mujoco
 
-from humanoid_football.body_mesh import asset_xml, stl_assets
-from humanoid_football.robot import build_robot
+from humanoid_football.robot import START_CLEARANCE, build_robot
+from humanoid_football.skin_xml import skin_xml
 
 GOAL_WIDTH = 7.32       # metres, between posts
 GOAL_HEIGHT = 2.44
@@ -79,13 +79,17 @@ def build_scene_xml(pitch_length=30.0, pitch_width=20.0):
     </default>
   </default>
   <asset>
-    {asset_xml()}
+
     <texture name="grass" type="2d" builtin="checker" rgb1="0.20 0.50 0.20"
              rgb2="0.17 0.45 0.17" width="256" height="256"/>
     <material name="grass" texture="grass" texuniform="true" texrepeat="1 1"/>
   </asset>
+  {skin_xml(START_CLEARANCE)}
   <worldbody>
-    <light pos="0 0 12" dir="0 0 -1" diffuse="0.9 0.9 0.9"/>
+    <light directional="true" dir="-0.4 -0.25 -1" diffuse="0.75 0.75 0.75"
+           specular="0.15 0.15 0.15"/>
+    <light directional="true" dir="0.35 0.3 -0.6" diffuse="0.35 0.35 0.38"
+           specular="0 0 0" castshadow="false"/>
     <geom name="floor" type="plane" size="{half_l + 6} {half_w + 6} 0.1"
           material="grass" contype="1" conaffinity="1" friction="0.8 0.005 0.0001"/>
     {_markings(pitch_length, pitch_width)}
@@ -106,7 +110,7 @@ def build_scene_xml(pitch_length=30.0, pitch_width=20.0):
 
 def build_model(pitch_length=30.0, pitch_width=20.0):
     return mujoco.MjModel.from_xml_string(
-        build_scene_xml(pitch_length, pitch_width), stl_assets())
+        build_scene_xml(pitch_length, pitch_width))
 
 
 def ball_in_goal(pos, pitch_length):

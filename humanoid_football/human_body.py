@@ -1,4 +1,4 @@
-"""The robot's human body: joint origins, coloured meshes and hidden colliders.
+"""The robot's human body: joint origins, hidden colliders and display skins.
 
 Built once from the MakeHuman mesh (see human_load.py) and cached.
 """
@@ -8,20 +8,17 @@ from functools import lru_cache
 
 import numpy as np
 
-from humanoid_football.body_mesh import ellipsoid, loft, merge
 from humanoid_football.human_load import assets_available, load_human
 from humanoid_football.human_pose import ARM_TILT, axis_rotation, neutral_pose
-from humanoid_football.human_segments import (LABEL, paint_segment,
-                                              point_colour, segment_origin,
-                                              soup_to_mesh, split_side,
+from humanoid_football.human_segments import (segment_names, segment_of_bone,
+                                              segment_origin, split_side,
                                               vertex_segments)
+from humanoid_football.human_skin import (Source, build_layers,
+                                          segment_weights, vertex_normals)
 
 ARM_SEGMENTS = ("upper_arm", "forearm", "hand")
 LIMB_CHILD = {"thigh": "shank", "shank": "foot", "upper_arm": "forearm",
               "forearm": "hand"}
-PLUGGED = {"thigh": 0.8, "shank": 1.0, "upper_arm": 1.25, "forearm": 0.95,
-           "hand": 0.95}                    # ball size vs limb radius
-RINGS = ("torso", "head")                  # waist and neck fillers
 FIT = {"torso": 0.85, "pelvis": 0.9, "hand": 0.9, "foot": 1.0, "toe": 1.0}
 
 
@@ -30,8 +27,9 @@ class HumanBody:
     """Everything the robot needs from the human mesh (robot coordinates)."""
     origin: dict = field(default_factory=dict)      # segment -> joint position
     frame: dict = field(default_factory=dict)       # segment -> 3x3 rotation
-    parts: dict = field(default_factory=dict)       # segment -> {label: (Mesh, rgba)}
     collider: dict = field(default_factory=dict)    # segment -> geom spec
+    layers: list = field(default_factory=list)      # skinned display layers
+    names: list = field(default_factory=list)       # segment order of the weights
 
 
 def segment_frame(segment):
@@ -96,32 +94,25 @@ def build_collider(base, points, child_local):
     return box_collider(points, FIT[base])
 
 
-def joint_plug(points, scale):
-    """Ball that hides the gap when a joint bends."""
-    near = points[np.abs(points[:, 2]) < 0.04]
-    radius = 0.9 * scale * float(np.median(np.linalg.norm(near[:, :2], axis=1)))
-    return ellipsoid((0, 0, 0), (radius, radius, radius))
-
-
-def ring_plug(points):
-    """Short filler tube across the waist / neck opening."""
-    near = points[np.abs(points[:, 2]) < 0.03]
-    centre = np.median(near[:, :2], axis=0)
-    half = np.percentile(np.abs(near[:, :2] - centre), 60, axis=0)
-    return loft([(-0.04, half[0], half[1], centre[0], centre[1]),
-                 (0.03, half[0], half[1], centre[0], centre[1])])
-
-
-def add_part(parts, label, mesh, rgba):
-    if label in parts:
-        mesh = merge([parts[label][0], mesh])
-    parts[label] = (mesh, rgba)
-
-
 def make_context(body, head_top):
     return {"neck_z": body.origin["head"][2], "hip_z": body.origin["pelvis"][2],
             "ankle_z": body.origin["foot_l"][2],
-            "shoulder_z": body.origin["upper_arm_l"][2], "head_top": head_top}
+            "knee_z": body.origin["shank_l"][2],
+            "neck_x": body.origin["head"][0],
+            "head_top": head_top,
+            "arm_origin": {s: body.origin[f"upper_arm_{s}"] for s in "lr"},
+            "arm_tip": {s: body.origin[f"forearm_{s}"] for s in "lr"}}
+
+
+def make_source(posed, quads, bones, weights, vseg):
+    """Posed points with triangles, normals and per-segment skin weights."""
+    names = segment_names(bones)
+    tris = to_triangles(quads)
+    blend = segment_weights(bones, weights, len(posed), names, segment_of_bone)
+    empty = blend.sum(axis=1) < 1e-6
+    blend[empty, [names.index(s) for s in vseg[empty]]] = 1.0
+    blend /= blend.sum(axis=1, keepdims=True)
+    return Source(posed, tris, vertex_normals(posed, tris), vseg, blend, names)
 
 
 def build_human_body():
@@ -143,23 +134,17 @@ def build_human_body():
     ctx = make_context(body, head_top)
     local_all = {s: (posed - body.origin[s]) @ body.frame[s] for s in body.origin}
     for seg in body.origin:
-        fill_segment(body, seg, quads[fseg == seg], posed, local_all[seg], ctx)
+        fill_segment(body, seg, quads[fseg == seg], local_all[seg])
+    source = make_source(posed, quads, bones, weights, vseg)
+    body.names = source.names
+    body.layers = build_layers(source, ctx)
     return body
 
 
-def fill_segment(body, seg, seg_quads, posed, local, ctx):
-    """Meshes and collider of one segment."""
+def fill_segment(body, seg, seg_quads, local):
+    """Hidden physics shape of one segment, fitted to the mesh."""
     base, side = split_side(seg)
-    soup = posed[to_triangles(seg_quads)]
-    parts = {LABEL[c]: (soup_to_mesh(t, body.origin[seg], body.frame[seg]), c)
-             for c, t in paint_segment(soup, seg, ctx).items()}
     points = local[np.unique(seg_quads)]
-    if base in PLUGGED or base in RINGS:
-        mesh = (joint_plug(points, PLUGGED[base]) if base in PLUGGED
-                else ring_plug(points))
-        rgba = point_colour(seg, body.origin[seg], ctx)
-        add_part(parts, LABEL[rgba], mesh, rgba)
-    body.parts[seg] = parts
     child = LIMB_CHILD.get(base)
     child_local = None
     if child:
