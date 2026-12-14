@@ -26,6 +26,14 @@ def load_policy(folder, env):
     return lambda obs: model.predict(vec.normalize_obs(obs), deterministic=True)[0]
 
 
+def follow_robot(viewer, env):
+    """Camera follows the robot from the front-side, a few metres away."""
+    cam = viewer.cam
+    cam.type = mujoco.mjtCamera.mjCAMERA_TRACKING
+    cam.trackbodyid = env.pelvis
+    cam.distance, cam.azimuth, cam.elevation = 4.5, 150, -12
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--stage", type=int, default=3)
@@ -37,6 +45,7 @@ def main():
         lambda _obs: np.zeros(env.nu))
     loaded_at = snapshot_time(args.run) if args.run else None
     with mujoco.viewer.launch_passive(env.model, env.data) as viewer:
+        follow_robot(viewer, env)
         while viewer.is_running():
             start = time.time()
             obs, _, term, trunc, _ = env.step(act(obs))
