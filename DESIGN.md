@@ -119,8 +119,9 @@ Gender: male. MakeHuman male shape = base mesh + average of the three male race 
 - Safety: `tests/test_physics_fingerprint.py` hashes mass, joints, motors and collision shapes. Looks can change freely, a physics change fails the test (then retraining is needed).
 - Not done / known: boots are one black shell with toes; no numbers or badges; hands/fingers move only as one block; shirt does not simulate cloth (it follows the body).
 
-## Kit v7: Morocco home colours
-- Red jersey and red socks, green V-collar, sleeve cuffs, shorts and sock tops, gold line at the shorts hem (colours matched to press photos of the 2026 PUMA home kit; sources disagree on shorts, green and red both reported). Change `SHIRT`, `SHORTS`, `SOCKS` at the top of `human_skin.py` to try another kit.
-- Not copied on purpose: federation crest, sponsor and maker logos (trademarks), exact print patterns.
-- Cloth is subdivided once (4x rows) so thin trim bands and hems stay clean.
-- Known flaws: a few small spikes at the back of the collar; boots are one black shape.
+## Kit v8: Morocco 2026 home (PUMA), checked against a real photo
+- Seen in a leaked real photo ([Footy Headlines](https://www.footyheadlines.com/2026/01/morocco-2026-home-kit.html)): red shirt, round collar with a patterned band, green panels down both sides, patterned cuffs, regular fit. Built: round collar band (green), side panels (green, armpit to hem), sleeve cuffs (green), red shorts with a gold line at the hem (PUMA lists the shorts as Fast Red / Victory Gold; some press says green), red socks.
+- Not copied on purpose: federation crest, PUMA and sponsor logos (trademarks), the exact zigzag pattern on collar and cuffs (plain colour bands instead).
+- Fit: straight hang (shell 2 cm at the chest, 4 cm at the hem), shorts end 15 cm above the knee, sleeves to mid-upper-arm. The `SHIRT`, `SHORTS`, `SOCKS` colours at the top of `human_skin.py` switch the kit.
+- Cloth is subdivided once (4x rows) so thin bands and hems stay clean.
+- Known flaws: small spikes on the back collar edge; shirt follows the groin a bit (looks tight between the legs); boots are one black shape.

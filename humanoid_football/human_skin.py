@@ -10,16 +10,18 @@ from dataclasses import dataclass, field
 import numpy as np
 
 
-# Morocco home kit colours: red shirt and socks, green trim and shorts, gold line
-RED, GREEN, GOLD = "0.76 0.10 0.13 1", "0.0 0.38 0.20 1", "0.93 0.76 0.20 1"
+# Morocco 2026 home kit (PUMA): red shirt with green side panels, collar and
+# cuffs; red shorts and socks with a gold line (shorts from PUMA's listing)
+RED, GREEN, GOLD = "0.70 0.08 0.11 1", "0.04 0.40 0.22 1", "0.93 0.76 0.20 1"
 SKIN, BLACK = "0.87 0.67 0.52 1", "0.12 0.12 0.14 1"
 HAIR = "0.15 0.10 0.07 1"
-SHIRT, SHORTS, SOCKS = RED, GREEN, RED          # change here to try another kit
+SHIRT, SHORTS, SOCKS = RED, RED, RED          # change here to try another kit
 TRIM = 0.004                                    # trim sits this far above the cloth
 SLIDE_RANGE = 0.05             # rim points this close to a hem slide onto it
 EPS = 1e-4
-SLEEVE, HEM_ABOVE_KNEE = 0.13, 0.11
-SHIRT_HEM_BELOW_HIP, SOCK_TOP_BELOW_KNEE, BOOT_TOP_ABOVE_ANKLE = 0.04, 0.05, 0.04
+SLEEVE, HEM_ABOVE_KNEE = 0.13, 0.15
+SHIRT_HEM_BELOW_HIP, SOCK_TOP_BELOW_KNEE, BOOT_TOP_ABOVE_ANKLE = 0.045, 0.05, 0.04
+PANEL_HALF_WIDTH, ARMPIT_BELOW_SHOULDER = 0.118, 0.11
 
 
 @dataclass
@@ -142,7 +144,7 @@ def slide_border(points, border, pieces, masks):
         done |= who
 
 
-def smooth_rim(points, rim, rounds=5):
+def smooth_rim(points, rim, rounds=10):
     """Even out the rim (Taubin: smooths without shrinking) to remove teeth."""
     ids = np.unique(rim)
     for _ in range(rounds):
@@ -230,16 +232,16 @@ def sleeve_progress(src, idx, ctx):
 
 
 def collar_cut(ctx):
-    """Round neckline: skin inside a small oval around the neck, shirt outside."""
+    """Round (crew) neckline: skin inside a small oval, plus a scoop that is
+    deeper at the front than at the back. Shirt everywhere else."""
     cx, low = ctx["neck_x"], ctx["neck_z"] - 0.14
 
     def inside(p):
         x = p[:, 0] - cx
-        reach = np.where(x > 0, 0.080, 0.056)          # lower at the front
-        oval = (np.hypot(x / reach, p[:, 1] / 0.072) - 1.0) * 0.07   # ~ metres
-        box = np.maximum(ctx["neck_z"] - 0.045 - p[:, 2], np.abs(p[:, 1]) - 0.085)
-        near = np.where(x < 0, np.minimum(oval, box), oval)       # round at the back
-        return np.where(p[:, 2] < low, 1.0, near)      # only near the neck
+        oval = (np.hypot(x / 0.064, p[:, 1] / 0.064) - 1.0) * 0.07   # ~ metres
+        depth = np.where(x > 0, 0.066, 0.045)                       # front lower
+        scoop = np.maximum(ctx["neck_z"] - depth - p[:, 2], np.abs(p[:, 1]) - 0.062)
+        return np.where(p[:, 2] < low, 1.0, np.minimum(oval, scoop))
     return Cut(inside)
 
 
@@ -256,10 +258,19 @@ def sleeve_pieces(ctx, end, start=None):
     return pieces
 
 
+def panel_pieces(ctx, hem):
+    """Green side panels from the armpit down to the hem, one per side."""
+    armpit = ctx["arm_origin"]["l"][2] - ARMPIT_BELOW_SHOULDER
+    segs = ("torso", "pelvis", "thigh_l", "thigh_r")
+    return [Piece(segs, [plane((0, sign, 0), PANEL_HALF_WIDTH),
+                         plane((0, 0, -1), -armpit), plane((0, 0, 1), hem)])
+            for sign in (1, -1)]
+
+
 def shirt_thickness(ctx):
     def thickness(s, idx):
-        body = 0.024 + 0.026 * ramp(ctx["hip_z"] + 0.22 - s.posed[idx, 2], 0.0, 0.26)
-        arm = 0.018 + 0.028 * sleeve_progress(s, idx, ctx)
+        body = 0.020 + 0.018 * ramp(ctx["hip_z"] + 0.22 - s.posed[idx, 2], 0.0, 0.32)
+        arm = 0.014 + 0.014 * sleeve_progress(s, idx, ctx)
         return np.where(np.char.startswith(s.vseg[idx].astype(str), "upper_arm"),
                         arm, body)
     return thickness
@@ -275,9 +286,11 @@ def shirt_layers(src, ctx):
     cloth = [Piece(("torso", "pelvis", "thigh_l", "thigh_r"),
                    [collar, plane((0, 0, 1), hem)])] + sleeve_pieces(ctx, SLEEVE)
     thick = shirt_thickness(ctx)
-    band = [Piece(("torso",), [collar, Cut(lambda p: 0.032 - collar.inside(p))])]
+    band = [Piece(("torso",), [collar, Cut(lambda p: 0.026 - collar.inside(p))])]
     return [cloth_layer(src, "shirt", SHIRT, cloth, along(thick, 0.7)),
             cloth_layer(src, "collar", GREEN, band, along(raised(thick, TRIM), 0.7)),
+            cloth_layer(src, "panels", GREEN, panel_pieces(ctx, hem),
+                        along(raised(thick, TRIM), 0.7)),
             cloth_layer(src, "cuffs", GREEN, sleeve_pieces(ctx, SLEEVE, SLEEVE - 0.05),
                         along(raised(thick, TRIM), 0.7))]
 
@@ -287,30 +300,27 @@ def shorts_layers(src, ctx):
     hem = ctx["knee_z"] + HEM_ABOVE_KNEE
     segs = ("torso", "pelvis", "thigh_l", "thigh_r")
     cloth = [Piece(segs, [plane((0, 0, 1), hem), plane((0, 0, -1), -top, slide=False)])]
-    stripe = [Piece(segs[2:], [plane((0, 0, 1), hem), plane((0, 0, -1), -(hem + 0.07))])]
+    stripe = [Piece(segs[2:], [plane((0, 0, 1), hem), plane((0, 0, -1), -(hem + 0.04))])]
 
     def thickness(s, idx):
         flare = ramp(top - s.posed[idx, 2], 0.0, top - hem)
         side = np.where(np.char.endswith(s.vseg[idx].astype(str), "_l"), 1.0, -1.0)
         inward = np.clip(-side * s.normals[idx, 1], 0.0, 1.0)     # towards the other leg
         legs = np.char.startswith(s.vseg[idx].astype(str), "thigh")
-        wide = (0.008 + 0.034 * flare ** 1.4) * np.where(legs, 1 - 0.6 * inward, 1.0)
+        wide = (0.010 + 0.016 * flare ** 1.2) * np.where(legs, 1 - 0.6 * inward, 1.0)
         return np.where(legs, wide, 0.008 + 0.01 * flare)
     return [cloth_layer(src, "shorts", SHORTS, cloth, along(thickness, 0.85)),
             cloth_layer(src, "shorts_hem", GOLD, stripe,
                         along(raised(thickness, TRIM), 0.85))]
 
 
-def socks_layers(src, ctx):
+def socks_layer(src, ctx):
     bottom = ctx["ankle_z"] + BOOT_TOP_ABOVE_ANKLE
     top = ctx["knee_z"] - SOCK_TOP_BELOW_KNEE
     segs = ("shank_l", "shank_r", "foot_l", "foot_r")
     cloth = [Piece(segs, [plane((0, 0, 1), bottom), plane((0, 0, -1), -top)])]
-    band = [Piece(segs, [plane((0, 0, 1), top - 0.07), plane((0, 0, -1), -top)])]
-    thick = lambda s, i: np.full(len(i), 0.004)                      # noqa: E731
-    return [cloth_layer(src, "socks", SOCKS, cloth, along(thick, 0.85)),
-            cloth_layer(src, "socks_top", GREEN, band,
-                        along(raised(thick, 0.002), 0.85))]
+    return cloth_layer(src, "socks", SOCKS, cloth,
+                       along(lambda s, i: np.full(len(i), 0.004), 0.85))
 
 
 def boots_layer(src, ctx):
@@ -331,4 +341,4 @@ def build_layers(src, ctx):
     """All display layers, lowest first."""
     fine = subdivide(src)
     return [skin_layer(src), *shirt_layers(fine, ctx), *shorts_layers(fine, ctx),
-            *socks_layers(fine, ctx), boots_layer(fine, ctx), hair_layer(fine, ctx)]
+            socks_layer(fine, ctx), boots_layer(fine, ctx), hair_layer(fine, ctx)]
