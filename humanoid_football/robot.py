@@ -1,11 +1,18 @@
-"""Adult-size humanoid (1.75 m, ~78 kg) written as MuJoCo XML text.
+"""Adult-size humanoid (1.75 m, 78 kg) written as MuJoCo XML text.
 
-Every number (lengths, masses, joint limits, motor torque) is in the tables
-below, so the body can be changed by editing numbers only.
+Every number is in the tables below, so the body changes by editing numbers.
+
+Sources (see DESIGN.md for links)
+  [W] Winter, Biomechanics of Human Movement: segment mass fractions and
+      lengths as a share of body mass / height (Dempster cadaver data).
+  [R] Range-of-motion norms (CDC Joint ROM Study, AAOS-style tables), degrees.
+  [T] Peak isokinetic torque per kg (hip ext ~2.55, hip flex ~2.3, knee ext
+      ~2.7, knee flex ~1.7 N*m/kg) x BODY_MASS. Other torques are estimates.
 
 Joint sign rule: left-side ranges are written once; for the right side,
 rotations about x and z are mirrored (range flipped).
 """
+import math
 from dataclasses import dataclass
 
 AXIS_VECTOR = {"x": "1 0 0", "y": "0 1 0", "z": "0 0 1"}
@@ -14,15 +21,32 @@ AXIS_VECTOR = {"x": "1 0 0", "y": "0 1 0", "z": "0 0 1"}
 RED, WHITE, SKIN, BLACK = ("0.85 0.1 0.1 1", "0.95 0.95 0.95 1",
                            "0.9 0.7 0.55 1", "0.1 0.1 0.1 1")
 
-# lengths (metres)
+BODY_HEIGHT, BODY_MASS = 1.75, 78.0
+
+# segment mass as share of body mass [W]
+FRACTION = {"pelvis": 0.142, "torso": 0.355, "neck": 0.011, "head": 0.070,
+            "upper_arm": 0.028, "forearm": 0.016, "hand": 0.006,
+            "thigh": 0.100, "shank": 0.0465, "foot": 0.0125, "toe": 0.002}
+
+
+def mass(segment):
+    """Mass in kg of one body segment."""
+    return round(FRACTION[segment] * BODY_MASS, 3)
+
+
+# lengths (metres) [W] for a 1.75 m person
 HIP_Y, HIP_Z = 0.09, 0.0       # hip joint sideways offset from pelvis centre
 WAIST_Z = 0.10                 # waist above pelvis centre
 SHOULDER = (0.0, 0.20, 0.38)   # relative to waist
 NECK_Z = 0.44                  # relative to waist
-THIGH, SHANK = 0.43, 0.43
-UPPER_ARM, FOREARM, HAND = 0.30, 0.27, 0.18
+THIGH, SHANK = 0.43, 0.43      # 0.245 H, 0.246 H
+UPPER_ARM, FOREARM, HAND = 0.326, 0.255, 0.19   # 0.186 H, 0.146 H, 0.108 H
 ANKLE_HEIGHT = 0.08
 PELVIS_START_Z = ANKLE_HEIGHT + SHANK + THIGH + 0.005
+
+
+def deg(angle):
+    return math.radians(angle)
 
 
 @dataclass(frozen=True)
@@ -40,25 +64,33 @@ class JointSpec:
         return (self.lo, self.hi)
 
 
-WAIST = (JointSpec("waist_z", "z", -0.6, 0.6, 80),
-         JointSpec("waist_y", "y", -0.5, 1.0, 150),
-         JointSpec("waist_x", "x", -0.4, 0.4, 100))
-NECK = (JointSpec("neck_z", "z", -1.0, 1.0, 20),
-        JointSpec("neck_y", "y", -0.6, 0.8, 20),
-        JointSpec("neck_x", "x", -0.4, 0.4, 20))
-SHOULDER_J = (JointSpec("shoulder_y", "y", -3.0, 1.0, 60),
-              JointSpec("shoulder_x", "x", -0.5, 3.0, 60),
-              JointSpec("shoulder_z", "z", -1.5, 1.5, 40))
-ELBOW = (JointSpec("elbow_y", "y", -2.5, 0.0, 50),)
-WRIST = (JointSpec("wrist_y", "y", -1.0, 1.0, 15),
-         JointSpec("wrist_x", "x", -0.7, 0.7, 15))
-HIP = (JointSpec("hip_y", "y", -2.0, 0.5, 200),
-       JointSpec("hip_x", "x", -0.5, 0.8, 150),
-       JointSpec("hip_z", "z", -0.6, 0.6, 80))
-KNEE = (JointSpec("knee_y", "y", 0.0, 2.4, 200),)
-ANKLE = (JointSpec("ankle_y", "y", -0.5, 0.8, 120),
-         JointSpec("ankle_x", "x", -0.35, 0.35, 50))
-TOE = (JointSpec("toe_y", "y", -1.0, 0.3, 40),)
+def J(name, axis, lo_deg, hi_deg, torque):
+    return JointSpec(name, axis, deg(lo_deg), deg(hi_deg), torque)
+
+
+# trunk: lumbar+thoracic combined [R]: flex 60, ext 25, bend 30, twist 40
+WAIST = (J("waist_z", "z", -40, 40, 70), J("waist_y", "y", -25, 60, 200),
+         J("waist_x", "x", -30, 30, 120))
+# neck [R]: flex 50, ext 60, turn 80, tilt 40
+NECK = (J("neck_z", "z", -80, 80, 30), J("neck_y", "y", -60, 50, 30),
+        J("neck_x", "x", -40, 40, 30))
+# shoulder [R]: flex 180, ext 60, abd 180, add 30, rotation int 70 / ext 90
+SHOULDER_J = (J("shoulder_y", "y", -180, 60, 60),
+              J("shoulder_x", "x", -30, 180, 60),
+              J("shoulder_z", "z", -70, 90, 30))
+ELBOW = (J("elbow_y", "y", -150, 0, 70),)            # [R] 0-150
+FOREARM_J = (J("forearm_z", "z", -80, 80, 10),)      # [R] pronate/supinate 80
+WRIST = (J("wrist_y", "y", -70, 80, 12),             # [R] ext 70, flex 80
+         J("wrist_x", "x", -30, 20, 12))             # [R] ulnar 30, radial 20
+# hip [R]: flex 120, ext 20, abd 45, add 30, rotate 45  |  torque [T]
+HIP = (J("hip_y", "y", -120, 20, 200),
+       J("hip_x", "x", -30, 45, 115),
+       J("hip_z", "z", -45, 45, 60))
+KNEE = (J("knee_y", "y", 0, 140, 210),)              # [R] 0-140  [T]
+# ankle [R]: dorsiflex 20, plantarflex 50, invert 35, evert 15
+ANKLE = (J("ankle_y", "y", -20, 50, 150),
+         J("ankle_x", "x", -35, 15, 40))
+TOE = (J("toe_y", "y", -70, 45, 25),)                # [R] toe ext 70, flex 45
 
 
 class RobotBuilder:
@@ -87,16 +119,16 @@ class RobotBuilder:
         return f"""
 <body name="thigh_{tag}" pos="0 {s * HIP_Y} {HIP_Z}">
   {self.joints(HIP, s)}
-  <geom name="thigh_{tag}" type="capsule" fromto="0 0 0 0 0 {-THIGH}" size="0.065" mass="8" rgba="{WHITE}"/>
+  <geom name="thigh_{tag}" type="capsule" fromto="0 0 0 0 0 {-THIGH}" size="0.065" mass="{mass('thigh')}" rgba="{WHITE}"/>
   <body name="shank_{tag}" pos="0 0 {-THIGH}">
     {self.joints(KNEE, s)}
-    <geom name="shank_{tag}" type="capsule" fromto="0 0 0 0 0 {-SHANK}" size="0.05" mass="3.5" rgba="{WHITE}"/>
+    <geom name="shank_{tag}" type="capsule" fromto="0 0 0 0 0 {-SHANK}" size="0.05" mass="{mass('shank')}" rgba="{WHITE}"/>
     <body name="foot_{tag}" pos="0 0 {-SHANK}">
       {self.joints(ANKLE, s)}
-      <geom name="foot_{tag}" type="box" pos="0.035 0 -0.045" size="0.095 0.045 0.035" mass="1.1" friction="1.2 0.01 0.001" rgba="{BLACK}"/>
+      <geom name="foot_{tag}" type="box" pos="0.035 0 -0.045" size="0.095 0.045 0.035" mass="{mass('foot')}" friction="1.2 0.01 0.001" rgba="{BLACK}"/>
       <body name="toe_{tag}" pos="0.13 0 -0.05">
         {self.joints(TOE, s)}
-        <geom name="toe_{tag}" type="box" pos="0.035 0 0" size="0.035 0.045 0.03" mass="0.2" friction="1.2 0.01 0.001" rgba="{BLACK}"/>
+        <geom name="toe_{tag}" type="box" pos="0.035 0 0" size="0.035 0.045 0.03" mass="{mass('toe')}" friction="1.2 0.01 0.001" rgba="{BLACK}"/>
       </body>
     </body>
   </body>
@@ -108,13 +140,13 @@ class RobotBuilder:
         return f"""
 <body name="upper_arm_{tag}" pos="{x} {s * y} {z}">
   {self.joints(SHOULDER_J, s)}
-  <geom name="upper_arm_{tag}" type="capsule" fromto="0 0 0 0 0 {-UPPER_ARM}" size="0.05" mass="2" rgba="{RED}"/>
+  <geom name="upper_arm_{tag}" type="capsule" fromto="0 0 0 0 0 {-UPPER_ARM}" size="0.05" mass="{mass('upper_arm')}" rgba="{RED}"/>
   <body name="forearm_{tag}" pos="0 0 {-UPPER_ARM}">
-    {self.joints(ELBOW, s)}
-    <geom name="forearm_{tag}" type="capsule" fromto="0 0 0 0 0 {-FOREARM}" size="0.04" mass="1.2" rgba="{SKIN}"/>
+    {self.joints(ELBOW + FOREARM_J, s)}
+    <geom name="forearm_{tag}" type="capsule" fromto="0 0 0 0 0 {-FOREARM}" size="0.04" mass="{mass('forearm')}" rgba="{SKIN}"/>
     <body name="hand_{tag}" pos="0 0 {-FOREARM}">
       {self.joints(WRIST, s)}
-      <geom name="hand_{tag}" type="box" pos="0 0 {-HAND / 2}" size="0.02 0.045 {HAND / 2}" mass="0.5" rgba="{SKIN}"/>
+      <geom name="hand_{tag}" type="box" pos="0 0 {-HAND / 2}" size="0.02 0.045 {HAND / 2}" mass="{mass('hand')}" rgba="{SKIN}"/>
     </body>
   </body>
 </body>"""
@@ -123,15 +155,15 @@ class RobotBuilder:
         return f"""
 <body name="head" pos="0 0 {NECK_Z}">
   {self.joints(NECK)}
-  <geom name="neck" type="capsule" fromto="0 0 0 0 0 0.07" size="0.045" mass="0.8" rgba="{SKIN}"/>
-  <geom name="head" type="sphere" pos="0 0 0.16" size="0.105" mass="4.2" rgba="{SKIN}"/>
+  <geom name="neck" type="capsule" fromto="0 0 0 0 0 0.07" size="0.045" mass="{mass('neck')}" rgba="{SKIN}"/>
+  <geom name="head" type="sphere" pos="0 0 0.16" size="0.105" mass="{mass('head')}" rgba="{SKIN}"/>
 </body>"""
 
     def torso(self):
         return f"""
 <body name="torso" pos="0 0 {WAIST_Z}">
   {self.joints(WAIST)}
-  <geom name="torso" type="ellipsoid" pos="0 0 0.22" size="0.10 0.17 0.27" mass="28" rgba="{RED}"/>
+  <geom name="torso" type="ellipsoid" pos="0 0 0.22" size="0.10 0.17 0.27" mass="{mass('torso')}" rgba="{RED}"/>
   {self.head()}
   {self.arm(1)}
   {self.arm(-1)}
@@ -142,7 +174,7 @@ class RobotBuilder:
         return f"""
 <body name="pelvis" pos="0 0 {PELVIS_START_Z}" childclass="robot">
   <freejoint name="root"/>
-  <geom name="pelvis" type="ellipsoid" pos="0 0 0.03" size="0.09 0.16 0.10" mass="12" rgba="{WHITE}"/>
+  <geom name="pelvis" type="ellipsoid" pos="0 0 0.03" size="0.09 0.16 0.10" mass="{mass('pelvis')}" rgba="{WHITE}"/>
   {self.torso()}
   {self.leg(1)}
   {self.leg(-1)}

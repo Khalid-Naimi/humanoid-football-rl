@@ -31,3 +31,23 @@ Speed: ~10,000 env steps/s on 8 cores (1M steps ≈ 2 min).
 - Train: `PYTHONPATH=. .venv/bin/python scripts/train.py --stage 0 --steps 2000000 --name stage0`
 - Watch trained: `PYTHONPATH=. .venv/bin/mjpython scripts/view.py --run runs/stage0`
 - Picture: `PYTHONPATH=. .venv/bin/python scripts/snapshot.py runs/snapshot.png`
+
+## Real-world numbers (v2, 34 motors)
+Added forearm roll (pronate/supinate). Ranges, masses, lengths and torques now come from published data.
+
+| What | Value | Source |
+|------|-------|--------|
+| Joint ranges | hip 120/20, knee 0-140, ankle 20/50, shoulder 180/60, elbow 0-150, forearm +-80, wrist 70/80, neck 50/60, toe 70/45 deg | CDC Joint ROM Study + standard clinical tables (some from Claude's memory, not rechecked) |
+| Segment masses | thigh 10%, shank 4.65%, trunk 49.7%, head+neck 8.1% of 78 kg | Winter / Dempster tables |
+| Segment lengths | thigh 0.43, shank 0.43, upper arm 0.326, forearm 0.255, hand 0.19 m | Winter (% of height) |
+| Leg torque | hip 200, knee 210 N*m (about 2.6 N*m/kg x 78 kg) | PMC isokinetic studies |
+| Other torque | ankle 150, hip abduction 115, waist 200, elbow 70, shoulder 60, wrist 12 | **Claude's estimate, unverified** |
+
+Comparison: Unitree H1 robot peaks are knee 360, hip 220, ankle 59, arm 75-120 N*m, so human-level ankle (150) is stronger than today's real robot ankles.
+Still simplified: spine is one 3-axis joint (real: 24 vertebrae), no shoulder blade/collarbone, no fingers yet, hip is 3 hinges.
+
+Sources:
+- https://archive.cdc.gov/www_cdc_gov/ncbddd/jointrom/index.html
+- https://pmc.ncbi.nlm.nih.gov/articles/PMC4689850/table/T1
+- https://bionumbers.hms.harvard.edu/bionumber.aspx?id=109721
+- https://unitree.com/h1
