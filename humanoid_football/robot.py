@@ -1,10 +1,10 @@
-"""Adult-size humanoid (1.75 m, 78 kg) written as MuJoCo XML text.
+"""Adult robot (1.75 m, 78 kg) written as MuJoCo XML text.
 
-Every number is in the tables below, so the body changes by editing numbers.
+Body size, joint positions and shapes come from the real human mesh
+(human_body.py). Joint ranges, torques and masses are tables below.
 
-Sources (see DESIGN.md for links)
-  [W] Winter, Biomechanics of Human Movement: segment mass fractions and
-      lengths as a share of body mass / height (Dempster cadaver data).
+Sources
+  [W] Winter, Biomechanics of Human Movement: segment mass fractions.
   [R] Range-of-motion norms (CDC Joint ROM Study, AAOS-style tables), degrees.
   [T] Peak isokinetic torque per kg (hip ext ~2.55, hip flex ~2.3, knee ext
       ~2.7, knee flex ~1.7 N*m/kg) x BODY_MASS. Other torques are estimates.
@@ -15,32 +15,25 @@ rotations about x and z are mirrored (range flipped).
 import math
 from dataclasses import dataclass
 
-from humanoid_football.body_mesh import BLACK, RED, SKIN, WHITE, geoms_xml
+import numpy as np
+
+from humanoid_football.body_mesh import geoms_xml
+from humanoid_football.human_body import human_body
+from humanoid_football.human_segments import split_side
 
 AXIS_VECTOR = {"x": "1 0 0", "y": "0 1 0", "z": "0 0 1"}
+BODY_MASS = 78.0
 
-BODY_HEIGHT, BODY_MASS = 1.75, 78.0
-
-# segment mass as share of body mass [W]
-FRACTION = {"pelvis": 0.142, "torso": 0.355, "neck": 0.011, "head": 0.070,
+# segment mass as share of body mass [W] (head includes neck)
+FRACTION = {"pelvis": 0.142, "torso": 0.355, "head": 0.081,
             "upper_arm": 0.028, "forearm": 0.016, "hand": 0.006,
             "thigh": 0.100, "shank": 0.0465, "foot": 0.0125, "toe": 0.002}
+START_CLEARANCE = 0.005
 
 
 def mass(segment):
     """Mass in kg of one body segment."""
-    return round(FRACTION[segment] * BODY_MASS, 3)
-
-
-# lengths (metres) [W] for a 1.75 m person
-HIP_Y, HIP_Z = 0.09, 0.0       # hip joint sideways offset from pelvis centre
-WAIST_Z = 0.10                 # waist above pelvis centre
-SHOULDER = (0.0, 0.20, 0.38)   # relative to waist
-NECK_Z = 0.44                  # relative to waist
-THIGH, SHANK = 0.43, 0.43      # 0.245 H, 0.246 H
-UPPER_ARM, FOREARM, HAND = 0.326, 0.255, 0.19   # 0.186 H, 0.146 H, 0.108 H
-ANKLE_HEIGHT = 0.08
-PELVIS_START_Z = ANKLE_HEIGHT + SHANK + THIGH + 0.005
+    return round(FRACTION[split_side(segment)[0]] * BODY_MASS, 3)
 
 
 def deg(angle):
@@ -91,18 +84,39 @@ ANKLE = (J("ankle_y", "y", -20, 50, 150),
 TOE = (J("toe_y", "y", -70, 45, 25),)                # [R] toe ext 70, flex 45
 
 
+
+# joints per body, and the body tree (parent -> children)
+JOINTS = {"torso": WAIST, "head": NECK, "upper_arm": SHOULDER_J,
+          "forearm": ELBOW + FOREARM_J, "hand": WRIST, "thigh": HIP,
+          "shank": KNEE, "foot": ANKLE, "toe": TOE}
+CHILDREN = {"pelvis": ["torso", "thigh_l", "thigh_r"],
+            "torso": ["head", "upper_arm_l", "upper_arm_r"]}
+for _side in ("l", "r"):
+    CHILDREN.update({f"upper_arm_{_side}": [f"forearm_{_side}"],
+                     f"forearm_{_side}": [f"hand_{_side}"],
+                     f"thigh_{_side}": [f"shank_{_side}"],
+                     f"shank_{_side}": [f"foot_{_side}"],
+                     f"foot_{_side}": [f"toe_{_side}"]})
+FOOT_FRICTION = 'friction="1.2 0.01 0.001"'
+
+
+def fmt(values):
+    return " ".join(f"{float(v):.5f}" for v in np.ravel(values))
+
+
 class RobotBuilder:
     """Builds the body XML and the matching motor (actuator) XML."""
 
     def __init__(self):
+        self.body = human_body()
         self.actuators = []
 
     def joints(self, specs, side=None):
         """XML for a group of hinge joints; also records their motors."""
         out = []
         for spec in specs:
-            name = spec.name + (f"_{'l' if side == 1 else 'r'}" if side else "")
-            lo, hi = spec.range_for(side or 1)
+            name = spec.name + (f"_{side}" if side else "")
+            lo, hi = spec.range_for(-1 if side == "r" else 1)
             out.append(f'<joint name="{name}" axis="{AXIS_VECTOR[spec.axis]}" '
                        f'range="{lo} {hi}"/>')
             kp = 2.5 * spec.torque
@@ -112,81 +126,42 @@ class RobotBuilder:
                 f'forcerange="{-spec.torque} {spec.torque}"/>')
         return "\n".join(out)
 
-    def leg(self, side):
-        s, tag = side, ("l" if side == 1 else "r")
-        return f"""
-<body name="thigh_{tag}" pos="0 {s * HIP_Y} {HIP_Z}">
-  {self.joints(HIP, s)}
-  <geom name="thigh_{tag}" type="capsule" fromto="0 0 0 0 0 {-THIGH}" size="0.065" mass="{mass('thigh')}" rgba="{WHITE}"/>
-  {geoms_xml("thigh", tag)}
-  <body name="shank_{tag}" pos="0 0 {-THIGH}">
-    {self.joints(KNEE, s)}
-    <geom name="shank_{tag}" type="capsule" fromto="0 0 0 0 0 {-SHANK}" size="0.05" mass="{mass('shank')}" rgba="{WHITE}"/>
-  {geoms_xml("shank", tag)}
-    <body name="foot_{tag}" pos="0 0 {-SHANK}">
-      {self.joints(ANKLE, s)}
-      <geom name="foot_{tag}" type="box" pos="0.035 0 -0.045" size="0.095 0.045 0.035" mass="{mass('foot')}" friction="1.2 0.01 0.001" rgba="{BLACK}"/>
-  {geoms_xml("foot", tag)}
-      <body name="toe_{tag}" pos="0.13 0 -0.05">
-        {self.joints(TOE, s)}
-        <geom name="toe_{tag}" type="box" pos="0.035 0 0" size="0.035 0.045 0.03" mass="{mass('toe')}" friction="1.2 0.01 0.001" rgba="{BLACK}"/>
-  {geoms_xml("toe", tag)}
-      </body>
-    </body>
-  </body>
-</body>"""
+    def collider_xml(self, segment):
+        """Hidden physics shape of one segment (fitted to the human mesh)."""
+        spec = self.body.collider[segment]
+        base = split_side(segment)[0]
+        shape = (f'type="{spec["type"]}" size="{fmt(spec["size"])}" '
+                 f'mass="{mass(segment)}"')
+        place = (f'fromto="{fmt(spec["fromto"])}"' if "fromto" in spec
+                 else f'pos="{fmt(spec["pos"])}"')
+        friction = FOOT_FRICTION if base in ("foot", "toe") else ""
+        return f'<geom name="{segment}" {shape} {place} {friction}/>'
 
-    def arm(self, side):
-        s, tag = side, ("l" if side == 1 else "r")
-        x, y, z = SHOULDER
-        return f"""
-<body name="upper_arm_{tag}" pos="{x} {s * y} {z}">
-  {self.joints(SHOULDER_J, s)}
-  <geom name="upper_arm_{tag}" type="capsule" fromto="0 0 0 0 0 {-UPPER_ARM}" size="0.05" mass="{mass('upper_arm')}" rgba="{RED}"/>
-  {geoms_xml("upper_arm", tag)}
-  <body name="forearm_{tag}" pos="0 0 {-UPPER_ARM}">
-    {self.joints(ELBOW + FOREARM_J, s)}
-    <geom name="forearm_{tag}" type="capsule" fromto="0 0 0 0 0 {-FOREARM}" size="0.04" mass="{mass('forearm')}" rgba="{SKIN}"/>
-  {geoms_xml("forearm", tag)}
-    <body name="hand_{tag}" pos="0 0 {-FOREARM}">
-      {self.joints(WRIST, s)}
-      <geom name="hand_{tag}" type="box" pos="0 0 {-HAND / 2}" size="0.02 0.045 {HAND / 2}" mass="{mass('hand')}" rgba="{SKIN}"/>
-  {geoms_xml("hand", tag)}
-    </body>
-  </body>
-</body>"""
+    def placement(self, segment, parent):
+        """pos / euler attributes of a body inside its parent."""
+        body = self.body
+        if parent is None:
+            top = body.origin[segment]
+            return f'pos="0 0 {top[2] + START_CLEARANCE:.5f}"'
+        offset = (body.origin[segment] - body.origin[parent]) @ body.frame[parent]
+        rel = body.frame[parent].T @ body.frame[segment]
+        text = f'pos="{fmt(offset)}"'
+        if not np.allclose(rel, np.eye(3)):
+            angle = math.atan2(rel[2, 1], rel[1, 1])
+            text += f' euler="{angle:.6f} 0 0"'
+        return text
 
-    def head(self):
-        return f"""
-<body name="head" pos="0 0 {NECK_Z}">
-  {self.joints(NECK)}
-  <geom name="neck" type="capsule" fromto="0 0 0 0 0 0.07" size="0.045" mass="{mass('neck')}" rgba="{SKIN}"/>
-  <geom name="head" type="sphere" pos="0 0 0.16" size="0.105" mass="{mass('head')}" rgba="{SKIN}"/>
-  {geoms_xml("head")}
-</body>"""
-
-    def torso(self):
-        return f"""
-<body name="torso" pos="0 0 {WAIST_Z}">
-  {self.joints(WAIST)}
-  <geom name="torso" type="ellipsoid" pos="0 0 0.22" size="0.10 0.17 0.27" mass="{mass('torso')}" rgba="{RED}"/>
-  {geoms_xml("torso")}
-  {self.head()}
-  {self.arm(1)}
-  {self.arm(-1)}
-</body>"""
-
-    def body_xml(self):
-        """The whole robot, starting at the pelvis."""
-        return f"""
-<body name="pelvis" pos="0 0 {PELVIS_START_Z}" childclass="robot">
-  <freejoint name="root"/>
-  <geom name="pelvis" type="ellipsoid" pos="0 0 0.03" size="0.09 0.16 0.10" mass="{mass('pelvis')}" rgba="{WHITE}"/>
-  {geoms_xml("pelvis")}
-  {self.torso()}
-  {self.leg(1)}
-  {self.leg(-1)}
-</body>"""
+    def body_xml(self, segment="pelvis", parent=None):
+        """One body with its joints, shapes and (recursively) its children."""
+        base, side = split_side(segment)
+        joints = ('<freejoint name="root"/>' if parent is None
+                  else self.joints(JOINTS[base], side or None))
+        childclass = ' childclass="robot"' if parent is None else ""
+        kids = "\n".join(self.body_xml(c, segment)
+                         for c in CHILDREN.get(segment, []))
+        return (f'<body name="{segment}" {self.placement(segment, parent)}'
+                f'{childclass}>\n{joints}\n{self.collider_xml(segment)}\n'
+                f'{geoms_xml(base, side)}\n{kids}\n</body>')
 
 
 def build_robot():

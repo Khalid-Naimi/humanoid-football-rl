@@ -88,3 +88,15 @@ Sources:
 1. Terminal A (train, saves a viewable robot every 100k steps): `PYTHONPATH=. .venv/bin/python scripts/train.py --stage 0 --steps 5000000 --name stage0`
 2. Terminal B (3D window, reloads the newest robot after every try): `PYTHONPATH=. .venv/bin/mjpython scripts/view.py --run runs/stage0`
 Start B after the first save appears in `runs/stage0/` (about a minute).
+
+## Look v4: real human mesh (MakeHuman, CC0)
+- Body = MakeHuman base mesh (19k points, full skeleton, skin weights), straightened from A-pose to a standing pose, cut per bone and attached to the 34 joints. Joint positions and limb lengths now come from the mesh, so look and physics match.
+- Kit colours (red shirt, white shorts and socks, black boots, dark hair) are cut along exact planes. Small balls fill joint gaps (hip, knee, shoulder, elbow, wrist, waist, neck).
+- Files live in `assets/` (not in git). Get them with `PYTHONPATH=. .venv/bin/python scripts/fetch_human_mesh.py` (checks SHA-256).
+- Source: https://github.com/makehumancommunity/makehuman (assets CC0 1.0, confirmed in LICENSE and the file headers).
+- Known limits: base mesh is androgynous (chest visible), rigid parts (no soft-tissue bulging), small gaps at extreme waist bends, fingers do not move.
+
+## Clipping fix
+- Physics shapes (hidden) are fitted to the mesh; robot parts now collide with each other (arm-torso, arm-leg, leg-leg, hand-body). Arm vs torso needed explicit contact pairs because MuJoCo skips parent-child pairs by default.
+- Tests: no contact when standing; arm pushed into the torso sinks less than 3 cm.
+- Stage 0 policy trained on the old body must be retrained (new mass and shape).

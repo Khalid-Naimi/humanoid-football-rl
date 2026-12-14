@@ -71,7 +71,7 @@ def build_scene_xml(pitch_length=30.0, pitch_width=20.0):
   <visual><global offwidth="1280" offheight="720"/></visual>
   <default>
     <default class="robot">
-      <geom contype="2" conaffinity="1" condim="3" friction="0.9 0.005 0.0001" group="3"/>
+      <geom contype="2" conaffinity="3" condim="3" friction="0.9 0.005 0.0001" group="3"/>
       <joint type="hinge" damping="0.5" armature="0.02" frictionloss="0.1"/>
     </default>
     <default class="visual">
@@ -94,6 +94,10 @@ def build_scene_xml(pitch_length=30.0, pitch_width=20.0):
     {body}
     {_ball()}
   </worldbody>
+  <contact>
+    <pair geom1="upper_arm_l" geom2="torso"/>
+    <pair geom1="upper_arm_r" geom2="torso"/>
+  </contact>
   <actuator>
     {actuators}
   </actuator>

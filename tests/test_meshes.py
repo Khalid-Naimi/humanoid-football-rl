@@ -33,7 +33,7 @@ def test_total_mass_unchanged_by_meshes(model):
 
 def test_collision_shapes_are_hidden(model):
     hidden = np.where(model.geom_contype == 2)[0]
-    assert len(hidden) >= 18 and np.all(model.geom_group[hidden] == 3)
+    assert len(hidden) >= 17 and np.all(model.geom_group[hidden] == 3)
 
 
 def test_visual_body_fits_adult_size(model):
