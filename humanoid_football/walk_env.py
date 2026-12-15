@@ -1,0 +1,130 @@
+"""Walking on a speed command (no ball in the observation).
+
+Every few seconds the robot is told "walk forward at v m/s, turn at w rad/s"
+(or "stand still"). Rewards live in `walk_rewards`; falling only ends the
+episode. The same low-level walker is later steered by a simple ball planner.
+"""
+import mujoco
+import numpy as np
+from gymnasium import spaces
+
+from humanoid_football import walk_rewards as wr
+from humanoid_football.env import FootballEnv, to_local, yaw_of
+
+COMMAND_STEPS = 250             # a new order every 5 s (50 steps per second)
+TILT_LIMIT = np.cos(np.radians(70.0))     # torso tilted more than 70 deg = fell
+FAR_AWAY = (100.0, 100.0)       # the ball is parked out of the way
+
+
+class WalkEnv(FootballEnv):
+    """Observation = body state + current order + last action."""
+
+    command = (0.0, 0.0)        # (forward m/s, turn rad/s) until reset picks one
+    phase = 0.0                 # walking clock, see walk_rewards.gait_reward
+
+    def __init__(self, **kwargs):
+        super().__init__(stage=0, **kwargs)
+        obs_size = len(self._observe(np.zeros(self.nu)))
+        self.observation_space = spaces.Box(-np.inf, np.inf, (obs_size,),
+                                            np.float64)
+        self.default_pos = np.zeros(self.nu)
+        names = [mujoco.mj_id2name(self.model, mujoco.mjtObj.mjOBJ_ACTUATOR, i)
+                 for i in range(self.nu)]
+        self._names = names
+        self._std = {walking: wr.pose_std(names, walking)
+                     for walking in (False, True)}
+        name2id, obj = mujoco.mj_name2id, mujoco.mjtObj
+        self.floor = name2id(self.model, obj.mjOBJ_GEOM, "floor")
+        self.feet = [name2id(self.model, obj.mjOBJ_GEOM, f"foot_{s}")
+                     for s in "lr"]
+        self.toes = [name2id(self.model, obj.mjOBJ_GEOM, f"toe_{s}")
+                     for s in "lr"]
+        self._foot_bodies = [name2id(self.model, obj.mjOBJ_BODY, f"foot_{s}")
+                             for s in "lr"]
+        self._foot_floor_z = np.zeros(2)
+        self._prev_foot_xy = np.zeros((2, 2))
+
+    # ---- feet --------------------------------------------------------------
+    def _feet_on_ground(self):
+        """[left, right]: is any part of that foot touching the floor?"""
+        parts = [{self.feet[i], self.toes[i]} for i in range(2)]
+        down = [False, False]
+        for c in self.data.contact[:self.data.ncon]:
+            pair = {c.geom1, c.geom2}
+            if self.floor in pair:
+                for i in range(2):
+                    down[i] = down[i] or bool(pair & parts[i])
+        return down
+
+    def _foot_state(self):
+        """(height above standing height, speed) of both feet."""
+        xyz = np.array([self.data.xpos[b] for b in self._foot_bodies])
+        speed = np.linalg.norm(xyz[:, :2] - self._prev_foot_xy, axis=1) / self.dt
+        self._prev_foot_xy = xyz[:, :2].copy()
+        return xyz[:, 2] - self._foot_floor_z, speed
+
+    # ---- Gymnasium API -----------------------------------------------------
+    def _observe(self, last_action):
+        rot = self._pelvis_rot()
+        heading = yaw_of(rot)
+        order = [self.command[0], 0.0, self.command[1]]
+        return np.concatenate([
+            rot.T @ np.array([0.0, 0.0, -1.0]),         # which way is down
+            [self.data.xpos[self.pelvis][2]],            # pelvis height
+            self.data.qpos[7:7 + self.nu],               # joint angles
+            to_local(self.data.qvel[:3], heading),       # body speed
+            self.data.qvel[3:6],                         # body spin
+            self.data.qvel[6:6 + self.nu],               # joint speeds
+            order, [np.sin(2 * np.pi * self.phase),
+                    np.cos(2 * np.pi * self.phase)],
+            last_action]).astype(np.float64)
+
+    def reset(self, seed=None, options=None):
+        obs, info = super().reset(seed=seed, options=options)
+        self.put_ball([*FAR_AWAY, 0.11])
+        self.command = wr.sample_command(self.np_random)
+        self.phase = float(self.np_random.random())
+        mujoco.mj_forward(self.model, self.data)
+        self._foot_floor_z = np.array([self.data.xpos[b][2]
+                                       for b in self._foot_bodies])
+        self._prev_foot_xy = np.array([self.data.xpos[b][:2]
+                                       for b in self._foot_bodies])
+        return self._observe(self.last_action), info
+
+    def _fallen(self):
+        return bool(self.data.xpos[self.pelvis][2] < 0.55
+                    or self._upright() < TILT_LIMIT)
+
+    def _reference_reward(self):
+        scale = float(np.clip(self.command[0], 0.4, 1.0))
+        return wr.reference_reward(self.data.qpos[7:7 + self.nu], self._names,
+                                   self.phase, scale)
+
+    def _score(self, action):
+        """Reward for the step just simulated; falling ends the episode."""
+        heading = yaw_of(self._pelvis_rot())
+        vel = to_local(self.data.qvel[:3], heading)[:2]
+        yaw_rate = float(self.data.cvel[self.pelvis][2])
+        order = (self.command[0], 0.0)
+        height, speed = self._foot_state()
+        walking = self.command != (0.0, 0.0)
+        on_ground = self._feet_on_ground()
+        reward = (wr.speed_reward(vel, yaw_rate, order, self.command[1])
+                  + wr.upright_reward(self._upright())
+                  + wr.pose_reward(self.data.qpos[7:7 + self.nu],
+                                   self.default_pos, self._std[walking])
+                  - wr.clearance_penalty(height, speed) * walking
+                  + wr.gait_reward(self.phase, on_ground) * walking
+                  + self._reference_reward() * walking
+                  - wr.slip_penalty(speed, on_ground)
+                  - wr.no_fly_penalty(on_ground)
+                  - wr.body_rate_penalty(self.data.cvel[self.pelvis][:2])
+                  - wr.action_rate_penalty(action, self.last_action))
+        fell = self._fallen()
+        info = {"fell": fell, "command": self.command,
+                "forward_speed": float(vel[0]), "yaw_rate": yaw_rate,
+                "foot_height": height.tolist()}
+        self.phase = wr.next_phase(self.phase, self.dt)
+        if self.steps % COMMAND_STEPS == 0:
+            self.command = wr.sample_command(self.np_random)
+        return reward, fell, info
