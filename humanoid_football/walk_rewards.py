@@ -16,18 +16,19 @@ POSE_WEIGHT = 1.0
 POSE_STD_STAND = 0.05                       # rad, every joint when standing
 # Walking: how far (rad) each kind of joint may stray from the default pose.
 POSE_STD_WALK = (("waist_y", 0.08), ("neck_y", 0.1), ("knee_y", 0.8), ("hip_y", 0.6), ("ankle_y", 0.3),
-                 ("toe_y", 0.3), ("shoulder_y", 0.3), ("elbow_y", 0.3),
+                 ("toe_y", 0.3), ("shoulder_y", 0.6), ("elbow_y", 0.5),
                  ("hip_x", 0.15), ("hip_z", 0.15), ("ankle_x", 0.1))
 POSE_STD_OTHER = 0.15                       # trunk, neck, other arm joints
 BODY_RATE_WEIGHT = 0.05
 CLEARANCE, CLEARANCE_WEIGHT = 0.10, 2.0     # swing foot height target (m)
 SLIP_WEIGHT = 0.1
-GAIT_WEIGHT, GAIT_FREQ = 2.0, 1.0   # walking clock: one stride per second
+GAIT_WEIGHT = 2.0
+FREQ_SLOW, FREQ_FAST = 0.9, 1.3     # strides per second at 0.3 / 1.0 m/s
 LEFT_SWING, RIGHT_SWING = (0.05, 0.45), (0.55, 0.95)   # parts of the stride
 REF_WEIGHT, REF_STD = 3.0, 0.25     # follow the reference gait (rad)
 HIP_FLEX = (-0.2, 0.35)             # hip swing range of the reference (rad)
 KNEE_SWING, KNEE_STANCE = 0.9, 0.1  # knee bend while swinging / standing
-ARM_SWING = 0.5                     # shoulder angle per hip angle
+ARM_SWING = 0.8                     # shoulder angle per hip angle (about 20 deg total swing)
 NO_FLY_WEIGHT = 0.5      # both feet off the ground = running/hopping, not walking
 ACTION_RATE_WEIGHT = 0.1  # mjlab: sum of squared changes over all joints
 MAX_FORWARD, MAX_TURN = 1.0, 0.5            # m/s, rad/s
@@ -96,9 +97,16 @@ def action_rate_penalty(action, last_action):
     return ACTION_RATE_WEIGHT * float(np.sum(diff ** 2))
 
 
-def next_phase(phase, dt):
+def gait_freq(forward):
+    """Strides per second: quicker steps for faster orders (walk7 was stuck
+    near 0.7 m/s with a fixed 1 Hz stride)."""
+    t = float(np.clip((forward - 0.3) / 0.7, 0.0, 1.0))
+    return FREQ_SLOW + (FREQ_FAST - FREQ_SLOW) * t
+
+
+def next_phase(phase, dt, freq):
     """Walking clock in [0, 1): one full stride (left then right step)."""
-    return (phase + GAIT_FREQ * dt) % 1.0
+    return (phase + freq * dt) % 1.0
 
 
 def gait_reward(phase, on_ground):

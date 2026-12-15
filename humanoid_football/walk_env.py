@@ -124,7 +124,8 @@ class WalkEnv(FootballEnv):
         info = {"fell": fell, "command": self.command,
                 "forward_speed": float(vel[0]), "yaw_rate": yaw_rate,
                 "foot_height": height.tolist()}
-        self.phase = wr.next_phase(self.phase, self.dt)
+        self.phase = wr.next_phase(self.phase, self.dt,
+                                   wr.gait_freq(self.command[0]))
         if self.steps % COMMAND_STEPS == 0:
             self.command = wr.sample_command(self.np_random)
         return reward, fell, info

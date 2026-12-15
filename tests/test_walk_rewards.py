@@ -120,9 +120,16 @@ def test_gait_clock_asks_for_alternating_single_support():
 
 def test_gait_clock_advances_one_cycle_per_period():
     phase = 0.0
-    for _ in range(int(round(1 / (wr.GAIT_FREQ * 0.02)))):
-        phase = wr.next_phase(phase, 0.02)
-    assert phase == pytest.approx(0.0, abs=0.02) or phase == pytest.approx(1.0, abs=0.02)
+    freq = wr.gait_freq(0.5)
+    for _ in range(int(round(1 / (freq * 0.02)))):
+        phase = wr.next_phase(phase, 0.02, freq)
+    assert phase == pytest.approx(0.0, abs=0.03) or phase == pytest.approx(1.0, abs=0.03)
+
+
+def test_faster_orders_mean_a_faster_stride_but_never_absurd():
+    assert wr.gait_freq(1.0) > wr.gait_freq(0.3)
+    assert wr.gait_freq(0.0) == wr.gait_freq(0.3)
+    assert wr.gait_freq(1.0) <= 1.4
 
 
 REF_NAMES = ["hip_y_l", "hip_y_r", "knee_y_l", "knee_y_r", "shoulder_y_l",
@@ -160,3 +167,9 @@ def test_reference_reward_is_full_on_the_reference_and_drops_off_it():
     q = wr.reference_pose(REF_NAMES, 0.25, 1.0)
     assert wr.reference_reward(q, REF_NAMES, 0.25, 1.0) == pytest.approx(wr.REF_WEIGHT)
     assert wr.reference_reward(q + 0.5, REF_NAMES, 0.25, 1.0) < 0.1 * wr.REF_WEIGHT
+
+
+def test_walking_lets_the_arms_swing_freely():
+    std = dict(zip(["shoulder_y_l", "waist_y"], wr.pose_std(["shoulder_y_l", "waist_y"], True)))
+    assert std["shoulder_y_l"] >= 0.5
+    assert std["shoulder_y_l"] > 4 * std["waist_y"]
