@@ -144,7 +144,7 @@ def test_reference_swing_leg_is_flexed_forward_and_knee_bent():
     assert ref(0.40)["hip_y_l"] < -0.1     # late swing: leg forward (negative)
     mid = ref(0.25)                        # middle of the left swing
     assert mid["knee_y_l"] > 0.5           # knee bent while swinging
-    assert mid["knee_y_r"] < 0.3           # the standing leg stays long
+    assert mid["knee_y_r"] < 0.35          # the standing leg stays almost long
 
 
 def test_reference_right_leg_is_the_left_leg_half_a_stride_later():
@@ -173,3 +173,19 @@ def test_walking_lets_the_arms_swing_freely():
     std = dict(zip(["shoulder_y_l", "waist_y"], wr.pose_std(["shoulder_y_l", "waist_y"], True)))
     assert std["shoulder_y_l"] >= 0.5
     assert std["shoulder_y_l"] > 4 * std["waist_y"]
+
+
+def test_reference_reward_only_looks_at_hips_knees_and_shoulders():
+    names = REF_NAMES + ["ankle_y_l"]
+    q = wr.reference_pose(names, 0.25, 1.0)
+    on = wr.reference_reward(q, names, 0.25, 1.0)
+    waist = q.copy(); waist[names.index("waist_y")] += 1.0
+    knee = q.copy(); knee[names.index("knee_y_l")] += 0.5
+    assert wr.reference_reward(waist, names, 0.25, 1.0) == pytest.approx(on)
+    assert wr.reference_reward(knee, names, 0.25, 1.0) < 0.6 * on
+
+
+def test_self_contact_costs_one_point_per_hard_touch_only():
+    assert wr.self_contact_penalty([]) == 0.0
+    assert wr.self_contact_penalty([5.0, 9.9]) == 0.0           # light touches are ok
+    assert wr.self_contact_penalty([30.0, 12.0, 3.0]) == 2 * wr.SELF_CONTACT_WEIGHT

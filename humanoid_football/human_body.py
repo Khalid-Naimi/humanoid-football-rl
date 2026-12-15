@@ -19,7 +19,7 @@ from humanoid_football.human_skin import Source, segment_weights, vertex_normals
 ARM_SEGMENTS = ("upper_arm", "forearm", "hand")
 LIMB_CHILD = {"thigh": "shank", "shank": "foot", "upper_arm": "forearm",
               "forearm": "hand"}
-FIT = {"torso": 0.85, "pelvis": 0.9, "hand": 0.9, "foot": 1.0, "toe": 1.0}
+FIT = {"torso": 1.0, "pelvis": 0.9, "hand": 0.9, "foot": 1.0, "toe": 1.0}
 
 
 @dataclass

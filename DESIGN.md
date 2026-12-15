@@ -5,7 +5,7 @@
 | 1 | Size | Adult, ~1.75 m, human proportions |
 | 1b | Colours | Red shirt, white shorts, orange ball (cosmetic only, Claude's default) |
 | 2 | Joints | Full human: legs with ankles, arms, waist, neck, head. Hands start as simple mittens; fingers added later once walk and kick work |
-| 3 | Motors | Realistic, buildable-in-real-life limits (torque, speed, delay), so no cheating strength |
+| 3 | Motors | Realistic torque limits (done). Speed limits and delay are NOT modelled yet, so no cheating strength is only half true |
 | 4 | Feet | Real foot with joints: ankle plus toe joint (heel, flat sole, toes that bend) |
 | 5 | Pitch, ball, goal | Start small training pitch 30x20 m, real goal 7.32x2.44 m, real ball 22 cm; grow to full 105x68 m later (Claude's default, Khalid to confirm) |
 
@@ -22,8 +22,8 @@
 5. Later: fingers, then fetch-and-carry stage
 
 ## Status (built)
-Steps 1-3 done: robot (32 motors, 1.75 m, ~78 kg), pitch, goals, ball, Gymnasium env with 4 stages. 24 tests pass.
-Speed: ~10,000 env steps/s on 8 cores (1M steps ≈ 2 min).
+Steps 1-3 done: robot (34 motors, 1.75 m, ~78 kg), pitch, goals, ball, Gymnasium env with 4 stages. 24 tests pass.
+Speed: ~6,000-7,000 env steps/s on 8 cores of an M4 (measured; 1M steps ≈ 2.5 min).
 
 ## How to run
 - Tests: `.venv/bin/python -m pytest -q`
@@ -125,3 +125,10 @@ Gender: male. MakeHuman male shape = base mesh + average of the three male race 
 - Not copied on purpose: crest, PUMA and sponsor logos (trademarks), the exact embroidery pattern (plain cream band).
 - Code: `human_kit.py` (kit, drape, collar) on top of `human_skin.py` (generic skin and cloth machinery). Test: `tests/test_skin.py` (green only on the sides).
 - Known flaws: faint horizontal crease at chest level; hair is a plain cap; boots are one black shape; cloth is not simulated (hangs in the rest pose and follows the joints).
+
+
+## Walker (Dec 2026): speed-command walking, what failed, what works
+- Old football curriculum failed: approach-ball reward made him lunge and fall (stage 1-3 policies). Replaced by a speed-command walker (`walk_env.py`, `walk_rewards.py`, `walk_pose.py`, `scripts/eval_walk.py`), recipe from mjlab's G1 task plus a gait clock (periodic contact schedule) and a procedural reference gait (hips, knees, shoulders).
+- Failures on the way (each cost ~35 min of training): hopping (no-fly missing), standing still (too many penalties), leaning back 30 deg (upright reward too weak), PPO updates far too big (approx_kl 2.7; fixed with lr 1e-4, target_kl 0.02, batch 4096, net 256x256), stride clock fixed at 1 Hz capped speed near 0.7 m/s.
+- Opus audit (Dec 15): actions were 99% clipped because one action unit spanned the whole joint range, so arms were pressed on the body and knees locked. Fixes: action = default pose + small scale per joint (`walk_pose.py`), bent default pose (knee 0.3, elbow -0.6, flat feet), self-contact penalty (-1 per push above 10 N), reference reward only over hips/knees/shoulders, torso collision shape back to 100% (was 85%; the shirt stuck out 5 cm past it, which looked like clipping). The physics fingerprint was updated on purpose for the torso change.
+- Still open: no actuator speed limit or delay, no domain randomisation or pushes, eval only 4 orders, kick (human reference from CMU subject 10 / SoccerKicks) and ball planner not started.

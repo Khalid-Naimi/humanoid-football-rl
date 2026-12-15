@@ -27,7 +27,9 @@ FREQ_SLOW, FREQ_FAST = 0.9, 1.3     # strides per second at 0.3 / 1.0 m/s
 LEFT_SWING, RIGHT_SWING = (0.05, 0.45), (0.55, 0.95)   # parts of the stride
 REF_WEIGHT, REF_STD = 3.0, 0.25     # follow the reference gait (rad)
 HIP_FLEX = (-0.2, 0.35)             # hip swing range of the reference (rad)
-KNEE_SWING, KNEE_STANCE = 0.9, 0.1  # knee bend while swinging / standing
+KNEE_SWING, KNEE_STANCE = 0.7, 0.3  # extra knee bend while swinging / standing bend
+REF_JOINTS = ("hip_y", "knee_y", "shoulder_y")   # the joints the reference covers
+SELF_CONTACT_WEIGHT, SELF_CONTACT_FORCE = 1.0, 10.0   # N; mjlab G1 uses -1 above 10 N
 ARM_SWING = 0.8                     # shoulder angle per hip angle (about 20 deg total swing)
 NO_FLY_WEIGHT = 0.5      # both feet off the ground = running/hopping, not walking
 ACTION_RATE_WEIGHT = 0.1  # mjlab: sum of squared changes over all joints
@@ -160,9 +162,20 @@ def reference_pose(joint_names, phase, scale):
 
 
 def reference_reward(joint_pos, joint_names, phase, scale):
-    """Points for being close to the reference gait pose."""
-    err = (np.asarray(joint_pos) - reference_pose(joint_names, phase, scale))
+    """Points for being close to the reference gait pose.
+
+    Only the joints the reference describes count (hips, knees, shoulders), so
+    ignoring the knees can no longer hide among 34 joints.
+    """
+    covered = [i for i, n in enumerate(joint_names)
+               if any(n.startswith(k) for k in REF_JOINTS)]
+    err = (np.asarray(joint_pos) - reference_pose(joint_names, phase, scale))[covered]
     return REF_WEIGHT * track(float(np.mean(err ** 2)), REF_STD ** 2)
+
+
+def self_contact_penalty(forces):
+    """One point for every hard push between two parts of the robot."""
+    return SELF_CONTACT_WEIGHT * sum(f > SELF_CONTACT_FORCE for f in forces)
 
 
 def sample_command(rng):

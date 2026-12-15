@@ -1,4 +1,5 @@
 """Speed-command walking environment."""
+import mujoco
 import numpy as np
 import pytest
 from stable_baselines3.common.env_checker import check_env
@@ -67,3 +68,56 @@ def test_command_changes_every_few_seconds():
         if done:
             e.reset()
     assert len(seen) > 1
+
+
+def test_zero_action_means_the_default_pose():
+    e = WalkEnv()
+    e.reset(seed=7)
+    e.step(np.zeros(e.nu))
+    assert np.allclose(e.data.ctrl, np.clip(e.default_pos, *e.model.actuator_ctrlrange.T))
+
+
+def test_a_full_action_is_a_small_step_from_the_default_pose():
+    e = WalkEnv()
+    e.reset(seed=8)
+    e.step(np.ones(e.nu))
+    low, high = e.model.actuator_ctrlrange.T
+    want = np.clip(e.default_pos + e.action_scale, low, high)
+    assert np.allclose(e.data.ctrl, want)
+    assert (np.abs(e.data.ctrl - e.default_pos) <= 0.85).all()
+
+
+def test_robot_spawns_in_the_bent_default_pose_with_flat_feet():
+    e = WalkEnv()
+    e.reset(seed=9)
+    assert np.allclose(e.data.qpos[7:7 + e.nu], e.default_pos, atol=0.1)
+    for _ in range(3):
+        e.step(np.zeros(e.nu))
+    assert e._feet_on_ground() == [True, True]
+    assert 0.8 < e.data.xpos[e.pelvis][2] < 0.95
+
+
+def test_no_body_part_touches_another_when_standing():
+    e = WalkEnv()
+    e.reset(seed=10)
+    for _ in range(10):
+        e.step(np.zeros(e.nu))
+    assert e._self_contact_count() == 0
+
+
+def test_pushing_an_arm_into_the_body_is_counted_as_self_contact():
+    e = WalkEnv()
+    e.reset(seed=11)
+    names = [mujoco.mj_id2name(e.model, mujoco.mjtObj.mjOBJ_ACTUATOR, i)
+             for i in range(e.nu)]
+    hits = 0
+    for joint, sign in (("shoulder_x_l", -1.0), ("shoulder_x_l", 1.0)):
+        e.reset(seed=11)
+        action = np.zeros(e.nu)
+        action[names.index(joint)] = sign
+        action[names.index("shoulder_y_l")] = -1.0
+        action[names.index("elbow_y_l")] = -1.0
+        for _ in range(60):
+            e.step(action)
+        hits = max(hits, e._self_contact_count())
+    assert hits > 0

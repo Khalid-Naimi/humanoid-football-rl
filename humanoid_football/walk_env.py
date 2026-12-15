@@ -8,7 +8,7 @@ import mujoco
 import numpy as np
 from gymnasium import spaces
 
-from humanoid_football import walk_rewards as wr
+from humanoid_football import walk_pose, walk_rewards as wr
 from humanoid_football.env import FootballEnv, to_local, yaw_of
 
 COMMAND_STEPS = 250             # a new order every 5 s (50 steps per second)
@@ -27,9 +27,14 @@ class WalkEnv(FootballEnv):
         obs_size = len(self._observe(np.zeros(self.nu)))
         self.observation_space = spaces.Box(-np.inf, np.inf, (obs_size,),
                                             np.float64)
-        self.default_pos = np.zeros(self.nu)
         names = [mujoco.mj_id2name(self.model, mujoco.mjtObj.mjOBJ_ACTUATOR, i)
                  for i in range(self.nu)]
+        self.default_pos = walk_pose.default_pose(names)
+        self.action_scale = walk_pose.action_scale(names)
+        self._ctrl_scale, self._ctrl_offset = self.action_scale, self.default_pos
+        root = self.model.body_rootid[self.pelvis]
+        self._robot_geoms = np.where(
+            self.model.body_rootid[self.model.geom_bodyid] == root)[0]
         self._names = names
         self._std = {walking: wr.pose_std(names, walking)
                      for walking in (False, True)}
@@ -55,6 +60,20 @@ class WalkEnv(FootballEnv):
                 for i in range(2):
                     down[i] = down[i] or bool(pair & parts[i])
         return down
+
+    def _self_contact_forces(self):
+        """Normal forces (N) of every touch between two parts of the robot."""
+        mine, forces, out = set(self._robot_geoms), np.zeros(6), []
+        for i, c in enumerate(self.data.contact[:self.data.ncon]):
+            if c.geom1 in mine and c.geom2 in mine:
+                mujoco.mj_contactForce(self.model, self.data, i, forces)
+                out.append(float(forces[0]))
+        return out
+
+    def _self_contact_count(self):
+        """How many robot parts are pressed against each other (> 10 N)."""
+        return int(wr.self_contact_penalty(self._self_contact_forces())
+                   / wr.SELF_CONTACT_WEIGHT)
 
     def _foot_state(self):
         """(height above standing height, speed) of both feet."""
@@ -84,12 +103,22 @@ class WalkEnv(FootballEnv):
         self.put_ball([*FAR_AWAY, 0.11])
         self.command = wr.sample_command(self.np_random)
         self.phase = float(self.np_random.random())
-        mujoco.mj_forward(self.model, self.data)
+        self._start_in_default_pose()
         self._foot_floor_z = np.array([self.data.xpos[b][2]
                                        for b in self._foot_bodies])
         self._prev_foot_xy = np.array([self.data.xpos[b][:2]
                                        for b in self._foot_bodies])
         return self._observe(self.last_action), info
+
+    def _start_in_default_pose(self):
+        """Bent default pose (plus a little noise) with the soles on the floor."""
+        noise = self.np_random.normal(0, 0.02, self.nu)
+        self.data.qpos[7:7 + self.nu] = self.default_pos + noise
+        foot_z = [self.data.xpos[b][2] for b in self._foot_bodies]
+        mujoco.mj_forward(self.model, self.data)
+        lowered = np.mean([self.data.xpos[b][2] for b in self._foot_bodies])
+        self.data.qpos[2] -= lowered - 0.0774        # same sole height as before
+        mujoco.mj_forward(self.model, self.data)
 
     def _fallen(self):
         return bool(self.data.xpos[self.pelvis][2] < 0.55
@@ -118,6 +147,7 @@ class WalkEnv(FootballEnv):
                   + self._reference_reward() * walking
                   - wr.slip_penalty(speed, on_ground)
                   - wr.no_fly_penalty(on_ground)
+                  - wr.self_contact_penalty(self._self_contact_forces())
                   - wr.body_rate_penalty(self.data.cvel[self.pelvis][:2])
                   - wr.action_rate_penalty(action, self.last_action))
         fell = self._fallen()

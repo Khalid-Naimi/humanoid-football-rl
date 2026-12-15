@@ -48,6 +48,7 @@ class FootballEnv(gym.Env):
         low, high = self.model.actuator_ctrlrange.T
         self._ctrl_low, self._ctrl_high = low, high
         self._ctrl_scale = np.maximum(np.abs(low), np.abs(high))
+        self._ctrl_offset = np.zeros(self.nu)
         self.steps = 0
         self.prev_dist = 0.0
         self.last_action = np.zeros(self.nu)
@@ -128,7 +129,7 @@ class FootballEnv(gym.Env):
 
     def step(self, action):
         action = np.clip(np.asarray(action, dtype=np.float64), -1.0, 1.0)
-        self.data.ctrl[:] = np.clip(action * self._ctrl_scale,
+        self.data.ctrl[:] = np.clip(action * self._ctrl_scale + self._ctrl_offset,
                                     self._ctrl_low, self._ctrl_high)
         for _ in range(self.frame_skip):
             mujoco.mj_step(self.model, self.data)
