@@ -19,12 +19,14 @@ import re
 import subprocess
 import sys
 import time
+import traceback
 from datetime import datetime
 from pathlib import Path
 
 PASS, FAIL, ERROR = 0, 1, 2
 POLL_SECONDS, IDLE_SECONDS, CRASH_PAUSE = 60, 300, 60
 MAX_CRASHES = 3
+MIN_FREE_GB, DISK_WAIT, RESTART_PAUSE = 5.0, 600, 60
 STALL_SECONDS = 1800          # no new training steps for this long = hung
 REQUIRED = ("name", "steps", "extend_steps", "max_extends", "train_args",
             "gate", "on_fail")
@@ -130,6 +132,9 @@ class RealIo:
         return self._run([sys.executable, *stage["gate"], "--run",
                           f"runs/{stage['name']}"])
 
+    def free_gb(self):
+        return shutil.disk_usage(self.root).free / 1e9
+
     def notify(self, text):
         subprocess.run(["osascript", "-e",
                         f'display notification "{text}" with title "Humanoid chain"'],
@@ -171,8 +176,19 @@ class Chain:
                 self.io.kill(name)
                 return
 
+    def wait_for_disk(self):
+        """Never start training on a nearly full disk: wait until space is back."""
+        warned = False
+        while self.io.free_gb() < MIN_FREE_GB:
+            if not warned:
+                self.log(f"disk almost full (< {MIN_FREE_GB} GB), waiting")
+                self.io.notify("disk almost full, training paused")
+                warned = True
+            self.io.sleep(DISK_WAIT)
+
     def train_missing(self, stage, st):
         """Train up to the target. False when it keeps crashing or stalls."""
+        self.wait_for_disk()
         name, before = stage["name"], self.io.progress(stage["name"])
         steps = st["target"] - before
         self.log(f"{name}: training {steps} steps (done {before})")
@@ -265,3 +281,16 @@ class Chain:
             if not self.run_stage(stage):
                 self.log("chain stopped")
                 return
+
+    def run_forever(self, idle_when_done=True):
+        """run(), but an unexpected error only pauses the chain, never ends it.
+
+        All state is on disk, so after the pause it carries on where it was.
+        """
+        while True:
+            try:
+                return self.run(idle_when_done)
+            except Exception as err:             # noqa: BLE001 - must survive anything
+                self.log(f"chain crashed: {err!r}\n{traceback.format_exc()}")
+                self.io.notify(f"chain crashed ({err!r}), restarting")
+                self.io.sleep(RESTART_PAUSE)

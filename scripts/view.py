@@ -16,6 +16,7 @@ import numpy as np
 
 from humanoid_football.checkpoint import snapshot_time
 from humanoid_football.env import FootballEnv
+from humanoid_football.kick_env import KickEnv
 from humanoid_football.walk_env import WalkEnv
 
 
@@ -64,12 +65,15 @@ def main():
     parser.add_argument("--run", help="folder with model.zip and vecnorm.pkl")
     parser.add_argument("--walk", action="store_true",
                         help="the speed-command walker (ignores --stage)")
+    parser.add_argument("--kick", action="store_true",
+                        help="the kick-copying robot (ignores --stage)")
     parser.add_argument("--total", type=float, default=40e6,
                         help="planned training steps (for the progress bar)")
     parser.add_argument("--speed", type=float, default=0.6,
                         help="ordered forward speed in m/s (with --walk)")
     args = parser.parse_args()
-    env = WalkEnv() if args.walk else FootballEnv(stage=args.stage)
+    env = (KickEnv() if args.kick else WalkEnv() if args.walk
+           else FootballEnv(stage=args.stage))
     obs, _ = env.reset()
     if args.walk:
         obs = order_speed(env, args.speed)

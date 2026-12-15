@@ -19,7 +19,7 @@ def main():
     chain = Chain(RealIo(ROOT), ROOT / "chain" / "stages.json",
                   ROOT / "runs" / "chain_state.json", ROOT / "runs" / "chain.log")
     chain.log("chain started")
-    chain.run()
+    chain.run_forever()
 
 
 if __name__ == "__main__":
