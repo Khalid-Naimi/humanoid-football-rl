@@ -13,8 +13,8 @@ from humanoid_football.human_pose import ARM_TILT, axis_rotation, neutral_pose
 from humanoid_football.human_segments import (segment_names, segment_of_bone,
                                               segment_origin, split_side,
                                               vertex_segments)
-from humanoid_football.human_skin import (Source, build_layers,
-                                          segment_weights, vertex_normals)
+from humanoid_football.human_kit import build_layers
+from humanoid_football.human_skin import Source, segment_weights, vertex_normals
 
 ARM_SEGMENTS = ("upper_arm", "forearm", "hand")
 LIMB_CHILD = {"thigh": "shank", "shank": "foot", "upper_arm": "forearm",

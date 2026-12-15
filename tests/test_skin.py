@@ -28,8 +28,8 @@ def rendered_skin(model, data, index):
 
 def test_skin_and_kit_layers_exist(model, layers):
     assert model.nskin == len(layers)
-    assert {"skin", "shirt", "collar", "panels", "cuffs", "shorts", "shorts_hem",
-            "socks", "boots", "hair"} == set(layers)
+    assert {"skin", "shirt", "collar", "collar_line", "panels", "cuffs",
+            "shorts", "shorts_hem", "socks", "boots", "hair"} == set(layers)
 
 
 def test_kit_has_five_colours(layers):
@@ -90,3 +90,12 @@ def test_kit_stands_off_the_skin(layers):
         nearest = np.min(np.linalg.norm(shell[::25, None] - skin[None, ::10], axis=2),
                          axis=1)
         assert np.median(nearest) > 0.002, name
+
+
+def test_green_panels_only_on_the_sides(layers):
+    """Real kit: red front and red back, green wedge on each side seam."""
+    pts = layers["panels"].verts
+    cx = human_body().origin["head"][0]
+    angle = np.arctan2(pts[:, 1], pts[:, 0] - cx)
+    assert np.abs(np.cos(angle)).max() < 0.75         # never at the front or back
+    assert (pts[:, 1] > 0).any() and (pts[:, 1] < 0).any()
