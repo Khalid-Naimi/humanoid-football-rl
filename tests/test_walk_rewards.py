@@ -221,3 +221,9 @@ def test_turn_matching_is_sharper_than_before():
     near = wr.speed_reward((0.5, 0.0), 0.4 - 0.22, (0.5, 0.0), 0.4)
     exact = wr.speed_reward((0.5, 0.0), 0.4, (0.5, 0.0), 0.4)
     assert exact - near > 0.3                     # old std: only 0.18
+
+
+def test_sinking_while_standing_costs_reward():
+    tall = wr.stand_still_reward((0.0, 0.0), [True, True], (0.0, 0.0), wr.STAND_HEIGHT)
+    sunk = wr.stand_still_reward((0.0, 0.0), [True, True], (0.0, 0.0), wr.STAND_HEIGHT - 0.06)
+    assert tall == wr.STAND_WEIGHT and sunk < 0.7 * tall

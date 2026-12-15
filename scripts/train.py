@@ -36,6 +36,7 @@ def main():
     parser.add_argument("--save-every", type=int, default=100_000,
                         help="save a viewable robot every N steps")
     parser.add_argument("--resume", help="folder of an earlier run to continue")
+    parser.add_argument("--init", help="start from another run's weights, steps counted from 0")
     args = parser.parse_args()
 
     out = Path("runs") / args.name
@@ -45,15 +46,17 @@ def main():
                            else (FootballEnv, {"stage": args.stage}))
     env = make_vec_env(env_cls, n_envs=args.envs, vec_env_cls=SubprocVecEnv,
                        env_kwargs=env_kwargs)
-    if args.resume:
-        env = VecNormalize.load(Path(args.resume) / "vecnorm.pkl", env)
-        model = PPO.load(Path(args.resume) / "model", env=env, device="cpu")
+    source = args.resume or args.init
+    if source:
+        env = VecNormalize.load(Path(source) / "vecnorm.pkl", env)
+        model = PPO.load(Path(source) / "model", env=env, device="cpu")
     else:
         env = VecNormalize(env, norm_obs=True, norm_reward=True)
         model = PPO("MlpPolicy", env, device="cpu", verbose=1,
                     tensorboard_log=None, gamma=0.99, gae_lambda=0.95,
                     clip_range=0.2, ent_coef=0.001, **(KICK_PPO if args.kick else WALK_PPO if args.walk
                                                        else STAND_PPO))
+    # --resume keeps the old step count; --init and fresh runs count from 0
     model.learn(total_timesteps=args.steps, reset_num_timesteps=not args.resume,
                 callback=LatestSaver(out, every_steps=args.save_every))
     mark_done(model, out)

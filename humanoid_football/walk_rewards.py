@@ -37,6 +37,7 @@ MAX_FORWARD, MAX_TURN = 1.0, 0.5            # m/s, rad/s
 STAND_CHANCE = 0.2                          # share of "stand still" orders
 STAND_EPISODE_CHANCE = 0.15                 # whole episodes of standing (walk10 drifted back and fell)
 STAND_WEIGHT, STAND_SPEED_STD = 1.0, 0.1    # feet down and not moving, when told to stand
+STAND_HEIGHT, STAND_HEIGHT_STD = 0.93, 0.04  # walk10 slowly sank 0.93 -> 0.88 m then tipped back
 
 
 def track(error_sq, std_sq):
@@ -185,11 +186,13 @@ def sample_episode_mode(rng):
     return bool(rng.random() < STAND_EPISODE_CHANCE)
 
 
-def stand_still_reward(command, on_ground, velocity_xy):
-    """Paid only when ordered to stand: both feet down and no sliding around."""
+def stand_still_reward(command, on_ground, velocity_xy, pelvis_z=STAND_HEIGHT):
+    """Paid only when ordered to stand: feet down, no sliding, standing tall."""
     if tuple(command) != (0.0, 0.0) or not all(on_ground):
         return 0.0
-    return STAND_WEIGHT * track(float(np.sum(np.square(velocity_xy))), STAND_SPEED_STD ** 2)
+    return (STAND_WEIGHT
+            * track(float(np.sum(np.square(velocity_xy))), STAND_SPEED_STD ** 2)
+            * track((pelvis_z - STAND_HEIGHT) ** 2, STAND_HEIGHT_STD ** 2))
 
 
 def sample_command(rng, always_stand=False):

@@ -149,7 +149,8 @@ class WalkEnv(FootballEnv):
                   + self._reference_reward() * walking
                   - wr.slip_penalty(speed, on_ground)
                   - wr.no_fly_penalty(on_ground)
-                  + wr.stand_still_reward(self.command, on_ground, vel)
+                  + wr.stand_still_reward(self.command, on_ground, vel,
+                                          self.data.xpos[self.pelvis][2])
                   - wr.self_contact_penalty(self._self_contact_forces())
                   - wr.body_rate_penalty(self.data.cvel[self.pelvis][:2])
                   - wr.action_rate_penalty(action, self.last_action))

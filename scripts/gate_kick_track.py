@@ -13,6 +13,7 @@ import sys
 from pathlib import Path
 
 import numpy as np
+from humanoid_football.gate_util import exit_2_on_error
 from stable_baselines3 import PPO
 from stable_baselines3.common.vec_env import DummyVecEnv, VecNormalize
 
@@ -79,4 +80,4 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    exit_2_on_error(main)

@@ -14,8 +14,8 @@ pass, 1 = fail, 2 = could not run), on_fail ("stop" or "continue").
 import fcntl
 import json
 import os
-import shutil
 import re
+import shutil
 import subprocess
 import sys
 import time
@@ -82,25 +82,18 @@ class RealIo:
         subprocess.run(["pkill", "-f", rf"train\.py.*--name {name}( |$)"])
 
     def now(self):
-        return time.time()
-
-    def seed_from(self, stage):
-        """Start a stage from another run's weights (stage field init_from)."""
-        source, target = stage.get("init_from"), self.root / "runs" / stage["name"]
-        if source and not (target / "model.zip").exists():
-            target.mkdir(parents=True, exist_ok=True)
-            for item in ("model.zip", "vecnorm.pkl"):
-                shutil.copy(self.root / "runs" / source / item, target / item)
+        """Clock that stands still while the Mac sleeps (no false hang alarms)."""
+        return time.monotonic()
 
     def watch(self, proc, name, poll=POLL_SECONDS, stall=STALL_SECONDS):
         """Wait for a process; kill it when training steps stop increasing."""
-        last, since = self.progress(name), time.time()
+        last, since = self.progress(name), time.monotonic()
         while proc.poll() is None:
             time.sleep(poll)
             steps = self.progress(name)
             if steps != last:
-                last, since = steps, time.time()
-            elif time.time() - since > stall:
+                last, since = steps, time.monotonic()
+            elif time.monotonic() - since > stall:
                 proc.kill()
                 proc.wait()
         return proc.returncode
@@ -115,17 +108,27 @@ class RealIo:
             if out:
                 out.close()
 
-    def train(self, stage, steps):
+    def train_command(self, stage, steps):
+        """train.py command: continue this run, else start from init_from, else fresh.
+
+        --init copies the other run's weights but counts steps from 0 (a plain
+        copy would carry the old step count and shorten the new training).
+        """
         name = stage["name"]
         command = [sys.executable, "scripts/train.py", *stage["train_args"],
                    "--steps", str(steps), "--envs", str(self.envs), "--name", name]
-        self.seed_from(stage)
         if (self.root / "runs" / name / "model.zip").exists():
             command += ["--resume", f"runs/{name}"]
+        elif stage.get("init_from"):
+            command += ["--init", f"runs/{stage['init_from']}"]
+        return command
+
+    def train(self, stage, steps):
+        name = stage["name"]
         env = dict(os.environ, PYTHONPATH=".")
         with open(self.root / "runs" / f"{name}_train.log", "a") as out:
-            proc = subprocess.Popen(command, cwd=self.root, env=env, stdout=out,
-                                    stderr=subprocess.STDOUT)
+            proc = subprocess.Popen(self.train_command(stage, steps), cwd=self.root,
+                                    env=env, stdout=out, stderr=subprocess.STDOUT)
             return self.watch(proc, name)
 
     def gate(self, stage):
@@ -194,6 +197,8 @@ class Chain:
         self.log(f"{name}: training {steps} steps (done {before})")
         code = self.io.train(stage, steps)
         if code == 0 and self.io.progress(name) > before:
+            st["crashes"] = 0                  # a good leg forgives old crashes
+            self.save()
             return True
         st["crashes"] += 1
         self.log(f"{name}: training stopped early (code {code}), crash {st['crashes']}")

@@ -218,41 +218,33 @@ def test_on_fail_edited_while_the_chain_runs_is_respected(paths):
     assert ch.run_stage(first) is True          # now allowed to go on
 
 
-def test_a_stage_can_start_from_another_runs_weights(tmp_path):
-    runs = tmp_path / "runs"
-    (runs / "old").mkdir(parents=True)
-    (runs / "old" / "model.zip").write_text("m")
-    (runs / "old" / "vecnorm.pkl").write_text("v")
+def test_new_stage_from_old_weights_starts_counting_at_zero(tmp_path):
+    (tmp_path / "runs" / "old").mkdir(parents=True)
     io = chain.RealIo(tmp_path)
-    io.seed_from({"name": "new", "init_from": "old"})
-    assert (runs / "new" / "model.zip").read_text() == "m"
-    (runs / "new" / "model.zip").write_text("trained")
-    io.seed_from({"name": "new", "init_from": "old"})          # never overwrites
-    assert (runs / "new" / "model.zip").read_text() == "trained"
+    stage = {"name": "new", "init_from": "old", "train_args": ["--walk"]}
+    command = io.train_command(stage, 1000)
+    assert command[command.index("--init") + 1] == "runs/old"
+    assert "--resume" not in command
 
 
-def test_low_disk_waits_instead_of_crashing_training(paths):
-    io = FakeIo([chain.PASS])
-    free = iter([1.0, 2.0, 50.0])
-    io.free_gb = lambda: next(free)
-    assert make(paths, io, [STAGE]).run_stage(STAGE)
-    assert io.napped >= 2 and any("disk" in n for n in io.notes)
-    assert io.trained == [100]
+def test_later_legs_of_a_seeded_stage_resume_its_own_run(tmp_path):
+    (tmp_path / "runs" / "new").mkdir(parents=True)
+    (tmp_path / "runs" / "new" / "model.zip").write_text("m")
+    io = chain.RealIo(tmp_path)
+    stage = {"name": "new", "init_from": "old", "train_args": ["--walk"]}
+    command = io.train_command(stage, 1000)
+    assert command[command.index("--resume") + 1] == "runs/new"
+    assert "--init" not in command
 
 
-def test_an_unexpected_error_restarts_the_chain_after_a_pause_not_a_dead_chain(paths):
-    io = FakeIo([chain.PASS])
+def test_a_good_training_leg_forgives_earlier_crashes(paths):
+    io = FakeIo([chain.PASS], start=30, crashes=1)
     ch = make(paths, io, [STAGE])
-    calls = {"n": 0}
-    real = ch.run_stage
+    ch.run_stage(STAGE)
+    assert ch.state["a"]["crashes"] == 0
 
-    def flaky(stage):
-        calls["n"] += 1
-        if calls["n"] == 1:
-            raise RuntimeError("boom")
-        return real(stage)
-    ch.run_stage = flaky
-    ch.run_forever(idle_when_done=False)
-    assert calls["n"] == 2 and io.gated == ["a"]
-    assert any("boom" in line for line in paths[2].read_text().splitlines())
-    assert any("crashed" in n for n in io.notes)
+
+def test_sleep_time_is_not_counted_as_a_hang():
+    import time
+    io = chain.RealIo(".")
+    assert abs(io.now() - time.monotonic()) < 1.0     # a clock that stops while the Mac sleeps

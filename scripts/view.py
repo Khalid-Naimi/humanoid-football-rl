@@ -74,7 +74,7 @@ def main():
     args = parser.parse_args()
     env = (KickEnv() if args.kick else WalkEnv() if args.walk
            else FootballEnv(stage=args.stage))
-    obs, _ = env.reset()
+    obs, _ = env.reset(options={"start": 0} if args.kick else None)
     if args.walk:
         obs = order_speed(env, args.speed)
     steps = [0]
@@ -89,7 +89,7 @@ def main():
             if args.walk:
                 obs = order_speed(env, args.speed)
             if term or trunc:
-                obs, _ = env.reset()
+                obs, _ = env.reset(options={"start": 0} if args.kick else None)
                 if args.walk:
                     obs = order_speed(env, args.speed)
                 newest = snapshot_time(args.run) if args.run else None
