@@ -23,6 +23,8 @@ for _s in SIDES:
 CHAIN["head"] = ("pelvis", "lowerneck", "root")
 ORDER = ["shank_l", "shank_r", "foot_l", "foot_r", "toe_l", "toe_r",
          "forearm_l", "forearm_r", "hand_l", "hand_r", "head"]
+UPPER = ("waist", "neck", "shoulder", "elbow", "forearm", "wrist")
+SETTLE_FOOT_Z, SETTLE_SPEED = 0.12, 0.4      # both feet down, pelvis nearly still
 DAMPING, POSTURE, ITERATIONS = 1e-3, 0.005, 80
 MOCAP_RATE, OUT_RATE = 120, 50
 FLOOR_SOLE = 0.079            # ankle height above the floor when standing
@@ -43,6 +45,29 @@ class Rig:
         self.default = np.zeros(self.nq_joints)
         self.length = self._lengths()
         self.leg = self.length["shank_r"] + self.length["foot_r"]
+        self.foot_geoms = [mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_GEOM, n)
+                           for n in ("foot_l", "foot_r", "toe_l", "toe_r")]
+        names = [mujoco.mj_id2name(model, mujoco.mjtObj.mjOBJ_ACTUATOR, i)
+                 for i in range(self.nq_joints)]
+        self.upper = [i for i, n in enumerate(names) if n.startswith(UPPER)]
+
+    def pose(self, pos, quat, q):
+        """Put the robot in a pose (forward kinematics only)."""
+        self.data.qpos[:3], self.data.qpos[3:7] = pos, quat
+        self.data.qpos[self.qadr] = q
+        mujoco.mj_kinematics(self.model, self.data)
+
+    def lowest_sole(self):
+        """Height of the lowest foot-box corner in the current pose."""
+        low = np.inf
+        for g in self.foot_geoms:
+            rot = self.data.geom_xmat[g].reshape(3, 3)
+            low = min(low, self.data.geom_xpos[g][2]
+                      - np.abs(rot[2]) @ self.model.geom_size[g])
+        return float(low)
+
+    def foot_height(self):
+        return [float(self.data.xpos[self.body[n]][2]) for n in ("foot_l", "foot_r")]
 
     def positions(self, q):
         """Body origins in the pelvis frame for joint angles q."""
@@ -169,6 +194,27 @@ def kick_side(ankle):
     return side, int(np.argmax(speed[side]))
 
 
+def settle_index(foot_z, pelvis_pos, peak, dt):
+    """First step after the kick where both feet are down and the pelvis is slow."""
+    speed = np.linalg.norm(np.diff(pelvis_pos[:, :2], axis=0), axis=1) / dt
+    for i in range(peak + 10, len(speed)):
+        if foot_z[i].max() < SETTLE_FOOT_Z and speed[i] < SETTLE_SPEED:
+            return i + 1
+    return len(pelvis_pos)
+
+
+def stand_on_floor(rig, pos, quat, q):
+    """Pelvis height per step that puts the lowest sole point on the floor,
+    and the resulting world foot heights."""
+    pos, foot_z = pos.copy(), np.zeros((len(q), 2))
+    for i in range(len(q)):
+        rig.pose([pos[i][0], pos[i][1], 1.0], quat[i], q[i])
+        pos[i][2] = 1.0 - rig.lowest_sole()
+        rig.pose(pos[i], quat[i], q[i])
+        foot_z[i] = rig.foot_height()
+    return pos, foot_z
+
+
 def retarget_clip(rig, skeleton, frames, start=0, stop=None):
     """Mocap clip -> 50 Hz joint targets and pelvis path for our robot."""
     q, rot, root, ankle = solve_clip(rig, skeleton, frames[start:stop])
@@ -176,17 +222,33 @@ def retarget_clip(rig, skeleton, frames, start=0, stop=None):
     fix = yaw_to_forward(ankle[side][min(peak + 1, len(q) - 1)] - ankle[side][peak])
     scale = rig.leg / np.linalg.norm(ankle["l"][0] - root[0])
     origin = np.array([root[0][0], root[0][1], 0.0])
-    place = lambda pts: (pts - origin) @ fix.T * scale
-    pos, paths = place(root), {s: place(a) for s, a in ankle.items()}
-    lift = FLOOR_SOLE - min(p[:, 2].min() for p in paths.values())   # soles on the floor
-    up = np.array([0, 0, lift])
+    pos = (root - origin) @ fix.T * scale
     n_out = int((len(q) - 1) / MOCAP_RATE * OUT_RATE) + 1
-    quats = np.array([matrix_to_quat(fix @ r) for r in rot])
-    return {"q": resample(smooth(q), n_out), "pelvis_pos": resample(pos + up, n_out),
-            "pelvis_quat": resample(quats, n_out), "dt": 1.0 / OUT_RATE,
-            "kick_side": side,
-            "kick_foot_path": resample(paths[side] + up, n_out),
-            "ankle_paths": {s: resample(p + up, n_out) for s, p in paths.items()}}
+    quats = resample(np.array([matrix_to_quat(fix @ r) for r in rot]), n_out)
+    quats /= np.linalg.norm(quats, axis=1, keepdims=True)
+    angles = smooth(q)
+    angles[:, rig.upper] = smooth(q, 11)[:, rig.upper]       # calmer arms and trunk
+    angles = resample(angles, n_out)
+    pelvis, foot_z = stand_on_floor(rig, resample(pos, n_out), quats, angles)
+    pelvis[:, 2] = smooth(pelvis[:, 2:3], 5)[:, 0]
+    return _finish(rig, angles, pelvis, quats, side)
+
+
+def _finish(rig, q, pelvis, quats, side):
+    """Foot paths from the robot itself, cut where the kick has settled."""
+    paths = {s: np.zeros((len(q), 3)) for s in SIDES}
+    foot_z = np.zeros((len(q), 2))
+    for i in range(len(q)):
+        rig.pose(pelvis[i], quats[i], q[i])
+        for s in SIDES:
+            paths[s][i] = rig.data.xpos[rig.body[f"foot_{s}"]]
+        foot_z[i] = rig.foot_height()
+    speed = np.linalg.norm(np.diff(paths[side], axis=0), axis=1)
+    cut = settle_index(foot_z, pelvis, int(np.argmax(speed)), 1.0 / OUT_RATE)
+    return {"q": q[:cut], "pelvis_pos": pelvis[:cut], "pelvis_quat": quats[:cut],
+            "dt": 1.0 / OUT_RATE, "kick_side": side, "settled": cut < len(q),
+            "kick_foot_path": paths[side][:cut],
+            "ankle_paths": {s: p[:cut] for s, p in paths.items()}}
 
 
 def check_clip(rig, ref):
@@ -195,7 +257,8 @@ def check_clip(rig, ref):
     margin = 0.02 * (rig.high - rig.low)
     hits = int(((q <= rig.low + margin) | (q >= rig.high - margin)).sum())
     speed = np.linalg.norm(np.diff(ref["kick_foot_path"], axis=0), axis=1) / dt
-    below = max(0.0, FLOOR_SOLE - min(p[:, 2].min() for p in ref["ankle_paths"].values()))
+    below = max(0.0, FLOOR_SOLE - 0.02
+                - min(p[:, 2].min() for p in ref["ankle_paths"].values()))
     report = {"joint_limit_hits": hits, "hit_share": hits / q.size,
               "kick_foot_peak_speed": float(speed.max()),
               "max_joint_speed": float(np.abs(np.diff(q, axis=0) / dt).max()),

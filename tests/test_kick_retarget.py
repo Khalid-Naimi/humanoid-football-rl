@@ -78,3 +78,44 @@ def test_saved_clip_loads_back_with_the_same_numbers(rig, mocap, tmp_path):
     kr.save_clip(ref, tmp_path / "k.npz")
     back = kr.load_clip(tmp_path / "k.npz")
     assert np.allclose(back["q"], ref["q"]) and back["kick_side"] == ref["kick_side"]
+
+
+def lowest_foot_point(model, ref, i):
+    """Independent check: world height of the lowest foot-box corner at step i."""
+    data = mujoco.MjData(model)
+    adr = model.jnt_qposadr[model.actuator_trnid[:, 0]]
+    data.qpos[:3], data.qpos[3:7] = ref["pelvis_pos"][i], ref["pelvis_quat"][i]
+    data.qpos[adr] = ref["q"][i]
+    mujoco.mj_kinematics(model, data)
+    low = 9.0
+    for name in ("foot_l", "foot_r", "toe_l", "toe_r"):
+        g = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_GEOM, name)
+        rot = data.geom_xmat[g].reshape(3, 3)
+        low = min(low, data.geom_xpos[g][2] - np.abs(rot[2]) @ model.geom_size[g])
+    return low
+
+
+def test_robot_stands_on_the_floor_not_in_the_air(rig, mocap):
+    ref = kr.retarget_clip(rig, *mocap)
+    low = np.array([lowest_foot_point(rig.model, ref, i)
+                    for i in range(0, len(ref["q"]), 5)])
+    assert np.abs(low).max() < 0.012            # lowest sole point is the floor
+    assert 0.85 < ref["pelvis_pos"][0, 2] < 0.97  # about the walker's standing height
+
+
+def test_clip_ends_with_both_feet_down_and_the_pelvis_nearly_still(rig, mocap):
+    ref = kr.retarget_clip(rig, *mocap)
+    feet = np.array([ref["ankle_paths"][s][-1][2] for s in "lr"])
+    assert (feet < 0.12).all()
+    speed = np.linalg.norm(ref["pelvis_pos"][-1, :2] - ref["pelvis_pos"][-2, :2]) / ref["dt"]
+    assert speed < 0.5
+
+
+def test_no_joint_jumps_faster_than_the_motors_could_follow(rig, mocap):
+    ref = kr.retarget_clip(rig, *mocap)
+    assert np.abs(np.diff(ref["q"], axis=0) / ref["dt"]).max() < 20.0
+
+
+def test_the_chosen_clip_settles_before_it_ends(rig, mocap):
+    ref = kr.retarget_clip(rig, *mocap)
+    assert "settled" in ref

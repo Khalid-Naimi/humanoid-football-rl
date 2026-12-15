@@ -98,7 +98,7 @@ class KickEnv(WalkEnv):
         i = self.t0 + self.steps
         pos, quat = self.ref_pelvis(i + 1)
         rel = rot.T @ quat_to_mat(quat)
-        clock = (min(i, self.clip_steps) / self.clip_steps) * 2 * np.pi
+        clock = min(i / (self.clip_steps + RECOVERY_STEPS), 1.0) * np.pi   # 0..pi: start != end
         return np.concatenate([
             rot.T @ np.array([0.0, 0.0, -1.0]), [self.data.xpos[self.pelvis][2]],
             self.data.qpos[7:7 + self.nu],

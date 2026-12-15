@@ -28,7 +28,7 @@ def best_clip(rig, skeleton):
         ref = kr.retarget_clip(rig, skeleton, frames)
         report = kr.check_clip(rig, ref)
         print(name, ref["kick_side"], {k: round(float(v), 2) for k, v in report.items()})
-        if report["ok"]:
+        if report["ok"] and ref["settled"]:       # must end standing, not mid-stride
             found.append((report["kick_foot_peak_speed"], name, ref, report))
     if not found:
         raise SystemExit("no clip passed the checks")

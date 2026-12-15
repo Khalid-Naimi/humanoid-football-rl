@@ -32,6 +32,12 @@ def test_lazy_kick_fails():
     assert not ok and metrics["speed_ratio"] < 0.7
 
 
+def test_random_start_kicks_do_not_count_for_foot_speed():
+    late = dict(rollout(speed=0.5), from_start=False)
+    ok, metrics = gate.judge([rollout()] * 10 + [late] * 10)
+    assert ok and metrics["speed_ratio"] == 0.8
+
+
 def test_gate_json_has_pass_score_and_metrics(tmp_path):
     gate.write_gate(tmp_path, False, {"completion": 0.5, "joint_error": 0.2,
                                       "speed_ratio": 0.5})
