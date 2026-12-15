@@ -5,6 +5,7 @@ import numpy as np
 from gymnasium import spaces
 
 from humanoid_football import rewards
+from humanoid_football.ball_air import BallAir
 from humanoid_football.scene import (BALL_RADIUS, ball_in_goal, ball_out,
                                      build_model, player_out)
 
@@ -40,6 +41,7 @@ class FootballEnv(gym.Env):
         self.dt = self.model.opt.timestep * frame_skip
         self.goal_pos = np.array([pitch_length / 2, 0.0, 0.0])
         self._find_ids()
+        self._ball_air = BallAir(self.model)
         self.nu = self.model.nu
         self.action_space = spaces.Box(-1.0, 1.0, (self.nu,), np.float32)
         obs_size = len(self._observe(np.zeros(self.nu)))
@@ -132,6 +134,7 @@ class FootballEnv(gym.Env):
         self.data.ctrl[:] = np.clip(action * self._ctrl_scale + self._ctrl_offset,
                                     self._ctrl_low, self._ctrl_high)
         for _ in range(self.frame_skip):
+            self._ball_air.apply(self.data)
             mujoco.mj_step(self.model, self.data)
         self.steps += 1
         reward, terminated, info = self._score(action)

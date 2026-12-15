@@ -10,6 +10,10 @@ GOAL_DEPTH = 2.0
 BALL_RADIUS = 0.11
 BALL_MASS = 0.43
 LINE_WIDTH = 0.06
+# Rolling friction (m, needs condim 6) and contact softness (bounce): calibrated
+# by tests/test_ball_physics.py (5 m/s roll stops after about 15 m, 2 m drop bounces ~1.2 m).
+BALL_ROLLING_FRICTION = 0.013
+BALL_SOLREF = "-3000 -6"       # direct stiffness N/m and damping N s/m (mixes with the floor)
 TIMESTEP = 0.002
 
 
@@ -53,10 +57,10 @@ def _goal(name, x_line, direction):
 def _ball():
     return f"""
 <body name="ball" pos="0 0 {BALL_RADIUS}">
-  <joint name="ball_free" type="free" damping="0.01"/>
+  <joint name="ball_free" type="free" damping="0"/>
   <geom name="ball" type="sphere" size="{BALL_RADIUS}" mass="{BALL_MASS}"
-        rgba="1 0.5 0 1" contype="1" conaffinity="3"
-        friction="0.7 0.005 0.0005" solref="0.02 0.4"/>
+        rgba="1 0.5 0 1" contype="1" conaffinity="3" condim="6"
+        friction="0.7 0.005 {BALL_ROLLING_FRICTION}" solref="{BALL_SOLREF}"/>
 </body>"""
 
 
