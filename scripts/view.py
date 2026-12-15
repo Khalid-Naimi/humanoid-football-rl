@@ -19,13 +19,29 @@ from humanoid_football.env import FootballEnv
 from humanoid_football.walk_env import WalkEnv
 
 
-def load_policy(folder, env):
+def load_policy(folder, env, steps):
     from stable_baselines3 import PPO
     from stable_baselines3.common.vec_env import DummyVecEnv, VecNormalize
     vec = VecNormalize.load(Path(folder) / "vecnorm.pkl", DummyVecEnv([lambda: env]))
     vec.training = False
     model = PPO.load(Path(folder) / "model", device="cpu")
+    steps[0] = model.num_timesteps
     return lambda obs: model.predict(vec.normalize_obs(obs), deterministic=True)[0]
+
+
+def draw_progress(viewer, env, trained, total):
+    """A bar floating above the head: green part = share of training done."""
+    share = float(np.clip(trained / total, 0.0, 1.0))
+    top = env.data.xpos[env.pelvis] + np.array([0.0, 0.0, 1.45])
+    scn = viewer.user_scn
+    scn.ngeom = 2
+    for i, (half, shift, rgba) in enumerate((
+            (0.5, 0.0, (0.25, 0.25, 0.25, 0.8)),
+            (max(0.5 * share, 1e-3), -0.5 + 0.5 * share, (0.1, 0.9, 0.2, 1.0)))):
+        mujoco.mjv_initGeom(scn.geoms[i], mujoco.mjtGeom.mjGEOM_BOX,
+                            np.array([0.012, half, 0.012]),
+                            top + np.array([0.0, shift, 0.0]),
+                            np.eye(3).flatten(), np.array(rgba, dtype=np.float32))
 
 
 def follow_robot(viewer, env):
@@ -48,6 +64,8 @@ def main():
     parser.add_argument("--run", help="folder with model.zip and vecnorm.pkl")
     parser.add_argument("--walk", action="store_true",
                         help="the speed-command walker (ignores --stage)")
+    parser.add_argument("--total", type=float, default=40e6,
+                        help="planned training steps (for the progress bar)")
     parser.add_argument("--speed", type=float, default=0.6,
                         help="ordered forward speed in m/s (with --walk)")
     args = parser.parse_args()
@@ -55,7 +73,8 @@ def main():
     obs, _ = env.reset()
     if args.walk:
         obs = order_speed(env, args.speed)
-    act = load_policy(args.run, env) if args.run else (
+    steps = [0]
+    act = load_policy(args.run, env, steps) if args.run else (
         lambda _obs: np.zeros(env.nu))
     loaded_at = snapshot_time(args.run) if args.run else None
     with mujoco.viewer.launch_passive(env.model, env.data) as viewer:
@@ -71,8 +90,10 @@ def main():
                     obs = order_speed(env, args.speed)
                 newest = snapshot_time(args.run) if args.run else None
                 if newest != loaded_at:
-                    act, loaded_at = load_policy(args.run, env), newest
-                    print("loaded newer robot")
+                    act, loaded_at = load_policy(args.run, env, steps), newest
+                    print(f"loaded newer robot ({steps[0] / 1e6:.1f}M steps)")
+            if args.run:
+                draw_progress(viewer, env, steps[0], args.total)
             viewer.sync()
             time.sleep(max(0.0, env.dt - (time.time() - start)))
 
