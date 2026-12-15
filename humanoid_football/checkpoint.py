@@ -51,6 +51,12 @@ class LatestSaver(BaseCallback):
         self.snapshot_every = snapshot_every
         self._next, self._next_snapshot = every_steps, snapshot_every
 
+    def _on_training_start(self):
+        """After a resume, count from where the run is (not from zero)."""
+        done = self.num_timesteps
+        self._next = done + self.every_steps
+        self._next_snapshot = (done // self.snapshot_every + 1) * self.snapshot_every
+
     def _on_step(self):
         if self.num_timesteps >= self._next:
             save_latest(self.model, self.folder)

@@ -47,3 +47,48 @@ def test_gate_json_holds_pass_flag_and_score(tmp_path):
     eval_walk.write_gate(tmp_path, [{"pass": True}, {"pass": False}])
     data = json.loads((tmp_path / "gate.json").read_text())
     assert data["pass"] is False and data["score"] == 0.5
+
+
+class StubVenv:
+    """One env that never falls and times out at step 1000 like the real one."""
+
+    def __init__(self, fell_at=None):
+        self.n, self.fell_at = 0, fell_at
+
+    def reset(self):
+        self.n = 0
+
+    def normalize_obs(self, obs):
+        return obs
+
+    def step(self, action):
+        self.n += 1
+        end = self.n >= 1000 or self.n == self.fell_at
+        info = {"fell": self.n == self.fell_at, "forward_speed": 0.5,
+                "yaw_rate": 0.0, "foot_height": [0.08, 0.0]}
+        return None, 0.0, [end], [info]
+
+
+class StubModel:
+    def predict(self, obs, deterministic=True):
+        return None, None
+
+
+class StubEnv:
+    command, last_action = (0, 0), None
+
+    def _observe(self, last):
+        return np.zeros(1)
+
+    def _feet_on_ground(self):
+        return [True, True]
+
+
+def test_hitting_the_time_limit_is_not_a_fall():
+    rows = eval_walk.run_episode(StubVenv(), StubModel(), StubEnv(), (0.5, 0.0))
+    assert rows is not None and len(rows["fwd"]) == 999
+
+
+def test_a_real_fall_is_still_a_fall():
+    assert eval_walk.run_episode(StubVenv(fell_at=300), StubModel(),
+                                 StubEnv(), (0.5, 0.0)) is None

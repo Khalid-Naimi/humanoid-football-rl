@@ -11,6 +11,7 @@ Stage fields: name, steps, extend_steps, max_extends, train_args (list for
 scripts/train.py), gate (script + args, run with --run runs/<name>; exit 0 =
 pass, 1 = fail, 2 = could not run), on_fail ("stop" or "continue").
 """
+import fcntl
 import json
 import os
 import re
@@ -23,6 +24,9 @@ from pathlib import Path
 PASS, FAIL, ERROR = 0, 1, 2
 POLL_SECONDS, IDLE_SECONDS, CRASH_PAUSE = 60, 300, 60
 MAX_CRASHES = 3
+STALL_SECONDS = 1800          # no new training steps for this long = hung
+REQUIRED = ("name", "steps", "extend_steps", "max_extends", "train_args",
+            "gate", "on_fail")
 STEPS_LINE = re.compile(r"total_timesteps\s*\|\s*(\d+)")
 
 
@@ -37,6 +41,17 @@ def write_json(path, data):
     tmp = path.with_name(path.name + ".tmp")
     tmp.write_text(json.dumps(data, indent=2))
     os.replace(tmp, path)
+
+
+def acquire_lock(path):
+    """Only one driver at a time: returns the open lock, or None if taken."""
+    handle = open(path, "w")
+    try:
+        fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        handle.close()
+        return None
+    return handle
 
 
 class RealIo:
@@ -60,6 +75,25 @@ class RealIo:
         found = STEPS_LINE.findall(log.read_text()) if log.exists() else []
         return int(found[-1]) if found else 0
 
+    def kill(self, name):
+        subprocess.run(["pkill", "-f", rf"train\.py.*--name {name}( |$)"])
+
+    def now(self):
+        return time.time()
+
+    def watch(self, proc, name, poll=POLL_SECONDS, stall=STALL_SECONDS):
+        """Wait for a process; kill it when training steps stop increasing."""
+        last, since = self.progress(name), time.time()
+        while proc.poll() is None:
+            time.sleep(poll)
+            steps = self.progress(name)
+            if steps != last:
+                last, since = steps, time.time()
+            elif time.time() - since > stall:
+                proc.kill()
+                proc.wait()
+        return proc.returncode
+
     def _run(self, command, log=None):
         env = dict(os.environ, PYTHONPATH=".")
         out = open(log, "a") if log else None
@@ -76,7 +110,11 @@ class RealIo:
                    "--steps", str(steps), "--envs", str(self.envs), "--name", name]
         if (self.root / "runs" / name / "model.zip").exists():
             command += ["--resume", f"runs/{name}"]
-        return self._run(command, self.root / "runs" / f"{name}_train.log")
+        env = dict(os.environ, PYTHONPATH=".")
+        with open(self.root / "runs" / f"{name}_train.log", "a") as out:
+            proc = subprocess.Popen(command, cwd=self.root, env=env, stdout=out,
+                                    stderr=subprocess.STDOUT)
+            return self.watch(proc, name)
 
     def gate(self, stage):
         return self._run([sys.executable, *stage["gate"], "--run",
@@ -110,8 +148,18 @@ class Chain:
             "status": "new", "extends": 0, "crashes": 0, "target": stage["steps"]})
 
     def wait_while_alive(self, name):
+        """Wait for a running training; kill it if it stops making progress."""
+        last, since = self.io.progress(name), self.io.now()
         while self.io.alive(name):
             self.io.sleep(POLL_SECONDS)
+            steps = self.io.progress(name)
+            if steps != last:
+                last, since = steps, self.io.now()
+            elif self.io.now() - since > STALL_SECONDS:
+                self.log(f"{name}: no progress for {STALL_SECONDS}s, killing it")
+                self.io.notify(f"{name} hung, restarting it")
+                self.io.kill(name)
+                return
 
     def train_missing(self, stage, st):
         """Train up to the target. False when it keeps crashing or stalls."""
@@ -168,9 +216,24 @@ class Chain:
             self.save()
             self.log(f"{stage['name']}: gate failed, extension {st['extends']}")
 
+    def stages(self):
+        """stages.json, checked. A bad edit keeps the last good list."""
+        try:
+            stages = read_json(self.stages_path, [])
+            for stage in stages:
+                missing = [k for k in REQUIRED if k not in stage]
+                if missing:
+                    raise ValueError(f"{stage.get('name', '?')} missing {missing}")
+        except (ValueError, TypeError, AttributeError) as err:
+            self.log(f"stages.json problem: {err}")
+            self.io.notify(f"stages.json problem: {err}")
+            return getattr(self, "_good", [])
+        self._good = stages
+        return stages
+
     def next_stage(self):
         """First stage in stages.json that has not passed or failed yet."""
-        for stage in read_json(self.stages_path, []):
+        for stage in self.stages():
             if self.state.get(stage["name"], {}).get("status") not in ("passed", "failed"):
                 return stage
         return None

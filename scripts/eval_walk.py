@@ -40,8 +40,10 @@ def run_episode(venv, model, env, order):
         obs = env._observe(env.last_action)[None]
         action, _ = model.predict(venv.normalize_obs(obs), deterministic=True)
         _, _, done, info = venv.step(action)
-        if done[0]:
+        if info[0]["fell"]:
             return None
+        if done[0]:                      # the 20 s time limit is not a fall
+            break
         rows["fwd"].append(info[0]["forward_speed"])
         rows["yaw"].append(info[0]["yaw_rate"])
         rows["lift"].append(max(info[0]["foot_height"]))

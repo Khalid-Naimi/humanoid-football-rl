@@ -45,6 +45,12 @@ class FakeIo:
     def sleep(self, seconds):
         self.napped += 1
 
+    def now(self):
+        return 0
+
+    def kill(self, name):
+        pass
+
 
 @pytest.fixture
 def paths(tmp_path):
@@ -153,3 +159,44 @@ def test_every_event_is_logged_with_a_time(paths):
     make(paths, io, [STAGE]).run_stage(STAGE)
     lines = paths[2].read_text().strip().splitlines()
     assert lines and all(line[:2] == "20" for line in lines)
+
+
+def test_broken_stages_file_keeps_the_last_good_list_and_tells_khalid(paths):
+    io = FakeIo([chain.PASS])
+    ch = make(paths, io, [STAGE])
+    assert ch.next_stage()["name"] == "a"
+    paths[0].write_text('[{"name": "a", "steps": ')          # half-written save
+    assert ch.next_stage()["name"] == "a"
+    assert any("stages.json" in n for n in io.notes)
+
+
+def test_a_stage_missing_a_field_is_refused_not_a_crash(paths):
+    io = FakeIo([])
+    ch = make(paths, io, [{"name": "x"}])
+    assert ch.next_stage() is None
+    assert any("missing" in n for n in io.notes)
+
+
+def test_hung_training_is_killed_after_no_progress(paths):
+    io = FakeIo([chain.PASS], start=100)
+    io.killed, ticks = [], iter(range(0, 10 ** 6, 600))
+    io.now = lambda: next(ticks)
+    io.alive = lambda name: not io.killed
+    io.kill = lambda name: io.killed.append(name)
+    ch = make(paths, io, [STAGE])
+    ch.wait_while_alive("a")
+    assert io.killed == ["a"]
+
+
+def test_second_copy_of_the_driver_cannot_start(tmp_path):
+    first = chain.acquire_lock(tmp_path / "chain.lock")
+    assert first is not None
+    assert chain.acquire_lock(tmp_path / "chain.lock") is None
+
+
+def test_real_io_kills_a_training_that_hangs(tmp_path):
+    import subprocess
+    io = chain.RealIo(tmp_path)
+    proc = subprocess.Popen(["sleep", "30"])
+    code = io.watch(proc, "ghost", poll=0.05, stall=0.3)
+    assert code != 0 and proc.poll() is not None
