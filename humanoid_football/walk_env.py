@@ -21,6 +21,7 @@ class WalkEnv(FootballEnv):
 
     command = (0.0, 0.0)        # (forward m/s, turn rad/s) until reset picks one
     phase = 0.0                 # walking clock, see walk_rewards.gait_reward
+    _stand_episode = False      # this whole episode is 'stand still'
 
     def __init__(self, **kwargs):
         super().__init__(stage=0, **kwargs)
@@ -101,7 +102,8 @@ class WalkEnv(FootballEnv):
     def reset(self, seed=None, options=None):
         obs, info = super().reset(seed=seed, options=options)
         self.put_ball([*FAR_AWAY, 0.11])
-        self.command = wr.sample_command(self.np_random)
+        self._stand_episode = wr.sample_episode_mode(self.np_random)
+        self.command = wr.sample_command(self.np_random, self._stand_episode)
         self.phase = float(self.np_random.random())
         self._start_in_default_pose()
         self._foot_floor_z = np.array([self.data.xpos[b][2]
@@ -147,6 +149,7 @@ class WalkEnv(FootballEnv):
                   + self._reference_reward() * walking
                   - wr.slip_penalty(speed, on_ground)
                   - wr.no_fly_penalty(on_ground)
+                  + wr.stand_still_reward(self.command, on_ground, vel)
                   - wr.self_contact_penalty(self._self_contact_forces())
                   - wr.body_rate_penalty(self.data.cvel[self.pelvis][:2])
                   - wr.action_rate_penalty(action, self.last_action))
@@ -157,5 +160,5 @@ class WalkEnv(FootballEnv):
         self.phase = wr.next_phase(self.phase, self.dt,
                                    wr.gait_freq(self.command[0]))
         if self.steps % COMMAND_STEPS == 0:
-            self.command = wr.sample_command(self.np_random)
+            self.command = wr.sample_command(self.np_random, self._stand_episode)
         return reward, fell, info

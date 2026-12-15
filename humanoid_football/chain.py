@@ -14,6 +14,7 @@ pass, 1 = fail, 2 = could not run), on_fail ("stop" or "continue").
 import fcntl
 import json
 import os
+import shutil
 import re
 import subprocess
 import sys
@@ -81,6 +82,14 @@ class RealIo:
     def now(self):
         return time.time()
 
+    def seed_from(self, stage):
+        """Start a stage from another run's weights (stage field init_from)."""
+        source, target = stage.get("init_from"), self.root / "runs" / stage["name"]
+        if source and not (target / "model.zip").exists():
+            target.mkdir(parents=True, exist_ok=True)
+            for item in ("model.zip", "vecnorm.pkl"):
+                shutil.copy(self.root / "runs" / source / item, target / item)
+
     def watch(self, proc, name, poll=POLL_SECONDS, stall=STALL_SECONDS):
         """Wait for a process; kill it when training steps stop increasing."""
         last, since = self.progress(name), time.time()
@@ -108,6 +117,7 @@ class RealIo:
         name = stage["name"]
         command = [sys.executable, "scripts/train.py", *stage["train_args"],
                    "--steps", str(steps), "--envs", str(self.envs), "--name", name]
+        self.seed_from(stage)
         if (self.root / "runs" / name / "model.zip").exists():
             command += ["--resume", f"runs/{name}"]
         env = dict(os.environ, PYTHONPATH=".")
@@ -185,7 +195,12 @@ class Chain:
             verdict = self.io.gate(stage)
         return PASS if verdict == PASS else FAIL
 
+    def fresh(self, stage):
+        """The stage as it is in stages.json now (edits while running count)."""
+        return next((s for s in self.stages() if s["name"] == stage["name"]), stage)
+
     def give_up(self, stage, st, why):
+        stage = self.fresh(stage)
         st["status"] = "failed"
         self.save()
         self.log(f"{stage['name']}: FAILED ({why}), on_fail={stage['on_fail']}")

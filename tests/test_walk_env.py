@@ -121,3 +121,16 @@ def test_pushing_an_arm_into_the_body_is_counted_as_self_contact():
             e.step(action)
         hits = max(hits, e._self_contact_count())
     assert hits > 0
+
+
+def test_standing_episodes_keep_the_stand_order_for_the_whole_episode():
+    e = WalkEnv()
+    for seed in range(30):
+        e.reset(seed=seed)
+        if e._stand_episode:
+            for _ in range(3):
+                e.steps = 250 * 3
+                e._score(np.zeros(e.nu))
+                assert e.command == (0.0, 0.0)
+            return
+    raise AssertionError("no stand-still episode in 30 tries")

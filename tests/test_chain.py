@@ -200,3 +200,29 @@ def test_real_io_kills_a_training_that_hangs(tmp_path):
     proc = subprocess.Popen(["sleep", "30"])
     code = io.watch(proc, "ghost", poll=0.05, stall=0.3)
     assert code != 0 and proc.poll() is not None
+
+
+def test_on_fail_edited_while_the_chain_runs_is_respected(paths):
+    first = dict(STAGE, max_extends=0)
+    io = FakeIo([chain.FAIL], start=100)
+    ch = make(paths, io, [first])
+    original = io.gate
+
+    def gate_then_edit(stage):
+        paths[0].write_text(json.dumps([dict(first, on_fail="continue")]))
+        return original(stage)
+    io.gate = gate_then_edit
+    assert ch.run_stage(first) is True          # now allowed to go on
+
+
+def test_a_stage_can_start_from_another_runs_weights(tmp_path):
+    runs = tmp_path / "runs"
+    (runs / "old").mkdir(parents=True)
+    (runs / "old" / "model.zip").write_text("m")
+    (runs / "old" / "vecnorm.pkl").write_text("v")
+    io = chain.RealIo(tmp_path)
+    io.seed_from({"name": "new", "init_from": "old"})
+    assert (runs / "new" / "model.zip").read_text() == "m"
+    (runs / "new" / "model.zip").write_text("trained")
+    io.seed_from({"name": "new", "init_from": "old"})          # never overwrites
+    assert (runs / "new" / "model.zip").read_text() == "trained"

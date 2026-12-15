@@ -189,3 +189,35 @@ def test_self_contact_costs_one_point_per_hard_touch_only():
     assert wr.self_contact_penalty([]) == 0.0
     assert wr.self_contact_penalty([5.0, 9.9]) == 0.0           # light touches are ok
     assert wr.self_contact_penalty([30.0, 12.0, 3.0]) == 2 * wr.SELF_CONTACT_WEIGHT
+
+
+def test_some_whole_episodes_are_stand_still_orders():
+    rng = np.random.default_rng(5)
+    episodes = [wr.sample_episode_mode(rng) for _ in range(400)]
+    share = float(np.mean(episodes))
+    assert 0.1 < share < 0.3                       # about STAND_EPISODE_CHANCE
+
+
+def test_stand_episode_command_is_always_stand():
+    rng = np.random.default_rng(6)
+    assert all(wr.sample_command(rng, always_stand=True) == (0.0, 0.0)
+               for _ in range(50))
+
+
+def test_standing_still_with_both_feet_down_pays_but_drifting_or_stepping_does_not():
+    ordered = (0.0, 0.0)
+    still = wr.stand_still_reward(ordered, [True, True], (0.0, 0.0))
+    drifting = wr.stand_still_reward(ordered, [True, True], (-0.5, 0.0))
+    stepping = wr.stand_still_reward(ordered, [True, False], (0.0, 0.0))
+    assert still == wr.STAND_WEIGHT
+    assert drifting < 0.3 * still and stepping == 0.0
+
+
+def test_stand_still_bonus_only_exists_when_ordered_to_stand():
+    assert wr.stand_still_reward((0.5, 0.0), [True, True], (0.0, 0.0)) == 0.0
+
+
+def test_turn_matching_is_sharper_than_before():
+    near = wr.speed_reward((0.5, 0.0), 0.4 - 0.22, (0.5, 0.0), 0.4)
+    exact = wr.speed_reward((0.5, 0.0), 0.4, (0.5, 0.0), 0.4)
+    assert exact - near > 0.3                     # old std: only 0.18

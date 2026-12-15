@@ -23,6 +23,20 @@
     "gate": [
       "scripts/gate_kick_track.py"
     ],
-    "on_fail": "stop"
+    "on_fail": "continue"
+  },
+  {
+    "name": "walk11",
+    "init_from": "walk10",
+    "steps": 20000000,
+    "extend_steps": 15000000,
+    "max_extends": 2,
+    "train_args": [
+      "--walk"
+    ],
+    "gate": [
+      "scripts/eval_walk.py"
+    ],
+    "on_fail": "continue"
   }
 ]

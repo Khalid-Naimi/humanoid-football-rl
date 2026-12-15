@@ -10,7 +10,7 @@ Weights are the G1 ones; they are a starting point for this robot.
 import numpy as np
 
 LIN_WEIGHT, LIN_STD_SQ = 2.0, 0.25      # forward/sideways speed match
-ANG_WEIGHT, ANG_STD_SQ = 2.0, 0.5       # turn-rate match
+ANG_WEIGHT, ANG_STD_SQ = 2.0, 0.25      # turn-rate match (walk10 under-turned by 0.22 rad/s)
 UPRIGHT_WEIGHT, UPRIGHT_STD_SQ = 3.0, 0.05   # walk5 leaned back 30 deg: pay for standing tall
 POSE_WEIGHT = 1.0
 POSE_STD_STAND = 0.05                       # rad, every joint when standing
@@ -35,6 +35,8 @@ NO_FLY_WEIGHT = 0.5      # both feet off the ground = running/hopping, not walki
 ACTION_RATE_WEIGHT = 0.1  # mjlab: sum of squared changes over all joints
 MAX_FORWARD, MAX_TURN = 1.0, 0.5            # m/s, rad/s
 STAND_CHANCE = 0.2                          # share of "stand still" orders
+STAND_EPISODE_CHANCE = 0.15                 # whole episodes of standing (walk10 drifted back and fell)
+STAND_WEIGHT, STAND_SPEED_STD = 1.0, 0.1    # feet down and not moving, when told to stand
 
 
 def track(error_sq, std_sq):
@@ -178,9 +180,21 @@ def self_contact_penalty(forces):
     return SELF_CONTACT_WEIGHT * sum(f > SELF_CONTACT_FORCE for f in forces)
 
 
-def sample_command(rng):
+def sample_episode_mode(rng):
+    """True for an episode where the order is always 'stand still'."""
+    return bool(rng.random() < STAND_EPISODE_CHANCE)
+
+
+def stand_still_reward(command, on_ground, velocity_xy):
+    """Paid only when ordered to stand: both feet down and no sliding around."""
+    if tuple(command) != (0.0, 0.0) or not all(on_ground):
+        return 0.0
+    return STAND_WEIGHT * track(float(np.sum(np.square(velocity_xy))), STAND_SPEED_STD ** 2)
+
+
+def sample_command(rng, always_stand=False):
     """(forward m/s, turn rad/s); sometimes (0, 0) meaning stand still."""
-    if rng.random() < STAND_CHANCE:
+    if always_stand or rng.random() < STAND_CHANCE:
         return 0.0, 0.0
     return (float(rng.uniform(0.3, MAX_FORWARD)),
             float(rng.uniform(-MAX_TURN, MAX_TURN)))
