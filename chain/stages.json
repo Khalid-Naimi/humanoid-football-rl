@@ -1,5 +1,28 @@
 [
-  {"name": "walk10", "steps": 40000000, "extend_steps": 20000000,
-   "max_extends": 2, "train_args": ["--walk"],
-   "gate": ["scripts/eval_walk.py"], "on_fail": "stop"}
+  {
+    "name": "walk10",
+    "steps": 40000000,
+    "extend_steps": 20000000,
+    "max_extends": 2,
+    "train_args": [
+      "--walk"
+    ],
+    "gate": [
+      "scripts/eval_walk.py"
+    ],
+    "on_fail": "stop"
+  },
+  {
+    "name": "kick1",
+    "steps": 80000000,
+    "extend_steps": 30000000,
+    "max_extends": 2,
+    "train_args": [
+      "--kick"
+    ],
+    "gate": [
+      "scripts/gate_kick_track.py"
+    ],
+    "on_fail": "stop"
+  }
 ]

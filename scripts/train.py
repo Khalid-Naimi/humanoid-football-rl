@@ -8,6 +8,7 @@ from stable_baselines3.common.vec_env import SubprocVecEnv, VecNormalize
 
 from humanoid_football.checkpoint import LatestSaver, mark_done
 from humanoid_football.env import FootballEnv
+from humanoid_football.kick_env import KickEnv
 from humanoid_football.walk_env import WalkEnv
 
 
@@ -17,6 +18,9 @@ STAND_PPO = {"n_steps": 1024, "batch_size": 1024}
 WALK_PPO = {"n_steps": 2048, "batch_size": 4096, "n_epochs": 5,
             "learning_rate": 1e-4, "target_kl": 0.02,
             "policy_kwargs": {"net_arch": {"pi": [256, 256], "vf": [256, 256]}}}
+# Kick copying: smaller starting noise (std e^-1 = 0.37 -> about 0.15 rad of correction).
+KICK_PPO = {**WALK_PPO, "policy_kwargs": {**WALK_PPO["policy_kwargs"],
+                                          "log_std_init": -1.0}}
 
 
 def main():
@@ -24,6 +28,8 @@ def main():
     parser.add_argument("--stage", type=int, default=0, choices=[0, 1, 2, 3])
     parser.add_argument("--walk", action="store_true",
                         help="train the speed-command walker (ignores --stage)")
+    parser.add_argument("--kick", action="store_true",
+                        help="learn to copy the reference kick (ignores --stage)")
     parser.add_argument("--steps", type=int, default=1_000_000)
     parser.add_argument("--envs", type=int, default=8)
     parser.add_argument("--name", default="run")
@@ -35,7 +41,7 @@ def main():
     out = Path("runs") / args.name
     out.mkdir(parents=True, exist_ok=True)
     (out / "DONE").unlink(missing_ok=True)       # a new training leg has begun
-    env_cls, env_kwargs = ((WalkEnv, {}) if args.walk
+    env_cls, env_kwargs = ((KickEnv, {}) if args.kick else (WalkEnv, {}) if args.walk
                            else (FootballEnv, {"stage": args.stage}))
     env = make_vec_env(env_cls, n_envs=args.envs, vec_env_cls=SubprocVecEnv,
                        env_kwargs=env_kwargs)
@@ -46,7 +52,7 @@ def main():
         env = VecNormalize(env, norm_obs=True, norm_reward=True)
         model = PPO("MlpPolicy", env, device="cpu", verbose=1,
                     tensorboard_log=None, gamma=0.99, gae_lambda=0.95,
-                    clip_range=0.2, ent_coef=0.001, **(WALK_PPO if args.walk
+                    clip_range=0.2, ent_coef=0.001, **(KICK_PPO if args.kick else WALK_PPO if args.walk
                                                        else STAND_PPO))
     model.learn(total_timesteps=args.steps, reset_num_timesteps=not args.resume,
                 callback=LatestSaver(out, every_steps=args.save_every))
