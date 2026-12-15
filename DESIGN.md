@@ -143,3 +143,22 @@ Gender: male. MakeHuman male shape = base mesh + average of the three male race 
 - Stages now: walk10 (done, 80M steps: walks 0.5 and 1.0 m/s with 0% falls; fails stand-still 82% - hips sink 0.93 -> 0.88 m then tips back at ~19.5 s, never practised standing > 5 s - and turn error 0.22 rad/s), kick1 (learn to copy the kick, 80M), walk11 (walk10 + whole stand-still episodes, stand reward with height term, sharper turn std; 20M).
 - Kick tracking is built (KickEnv); ball contact (C3), fast walking to 2 m/s (B), planner, dribble, score are NOT built yet. See Opus's plan (scratchpad opus_plan/PLAN.md).
 - Mac must stay plugged in with the lid open (closing it can sleep the Mac despite caffeinate).
+
+## Football skills wanted (Dec 16, 2026, Khalid)
+Goal: a player who handles the ball however it arrives, plus defending. Skills, in build order (each = reference motion or reward + env + gate + one chain stage):
+- Ball control: stop and trap (foot, thigh, chest), dribble, turn with the ball.
+- Passing: short ground pass, long pass, lofted pass, pass to a moving teammate; any ball arrival speed and direction (random incoming ball in training).
+- Shooting: instep drive, side-foot placement, volley, half-volley, first-time shot, chip; random ball position, speed and spin at contact.
+- Crosses: low and high cross from the wing to a target area.
+- Heading: two levels. Defensive clearance first (any direction away, height and distance only). Aimed header (to score or pass) later and separately: needs a target in the observation and an accuracy reward (distance of ball landing point to target), plus a jump and neck control; neck is frozen today, so unfreeze it.
+- Defending: chase and close down, jockey (side-step backwards), block, slide or stand tackle, intercept passes (no fouls: contact penalty on the opponent).
+- Goalkeeping: stand ready, dive (left/right/high/low), catch or punch, distribution (throw, kick). Needs arms and hands that grab the ball (hands are one block today).
+- Team layer: 2D coach brain picks which skill to use and where to be (self-play 1v1, 2v2, 3v3).
+Method: one policy per skill family, trained from a human reference where one exists (CMU/SoccerKicks mocap for kicks, headers, tackles, keeper dives; search AMASS/LAFAN1 for more; check each licence before download and ask first), then a skill-chooser on top. Random incoming ball in every skill env so he reacts to "however the ball comes". Order after kick1/walk11: fast walking (B), ball contact (C3), ball control and dribble, passing and shooting variants, defending, keeper, heading, team layer.
+Open: hands and neck need real joints for keeper and headers (changes physics fingerprint, forces retraining the walker); sim contact for spin and bounce needs checking.
+
+## Team design (decided Dec 16, 2026, Khalid)
+- Every robot runs its own copy of ONE shared player brain (parameter sharing; role such as striker, winger, defender, keeper is an input). Each robot decides alone from what it sees: ball, teammates, opponents, goal, own stamina and skill state. Reason: separate brains per robot train ~11x slower and learn less.
+- Player brain picks a skill (pass, cross, dribble, shoot, header, tackle, intercept, keeper actions) and a place to move; the 3D skills execute it.
+- Coach brain only sends formation and small tactics (line height, width, pressing, who takes set pieces) as inputs to the players. The player brain makes the final decision and may override.
+- Training: fast 2D game, self-play 1v1 then 2v2, 3v3, up to 11v11; skill success chances in 2D come from measured 3D results (e.g. cross accuracy at distance). Reward: goals, plus small shaping (possession, field position). Opponents come from older copies of the brain.
