@@ -8,6 +8,8 @@ order; when walking also: feet lift at least 5 cm, both feet off the ground
 less than 10% of the time, at most 2.5 steps/s per foot.
 """
 import argparse
+import json
+import sys
 from pathlib import Path
 
 import numpy as np
@@ -69,6 +71,14 @@ def judge(order, rows_list):
     return text + (" -> PASS" if ok else " -> FAIL"), bool(ok)
 
 
+def write_gate(folder, results):
+    """gate.json: what the chain and the viewer read. score = passed orders."""
+    passed = sum(r["pass"] for r in results)
+    data = {"pass": passed == len(results), "score": passed / len(results),
+            "orders": results}
+    (Path(folder) / "gate.json").write_text(json.dumps(data, indent=2))
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--run", required=True)
@@ -78,13 +88,16 @@ def main():
     venv.training, venv.norm_reward = False, False
     model = PPO.load(folder / "model", device="cpu")
     env = venv.venv.envs[0]
-    ok = True
+    results = []
     for order in ORDERS:
         rows = [run_episode(venv, model, env, order) for _ in range(EPISODES)]
         text, good = judge(order, rows)
-        ok &= good
+        results.append({"order": list(order), "text": text, "pass": good})
         print(f"order {order[0]} m/s, turn {order[1]} rad/s: {text}")
+    ok = all(r["pass"] for r in results)
     print("WALKING", "PASS" if ok else "FAIL")
+    write_gate(folder, results)
+    sys.exit(0 if ok else 1)
 
 
 if __name__ == "__main__":

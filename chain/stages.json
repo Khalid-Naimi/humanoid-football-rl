@@ -1,0 +1,5 @@
+[
+  {"name": "walk10", "steps": 40000000, "extend_steps": 20000000,
+   "max_extends": 2, "train_args": ["--walk"],
+   "gate": ["scripts/eval_walk.py"], "on_fail": "continue"}
+]

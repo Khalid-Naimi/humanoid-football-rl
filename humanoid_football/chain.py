@@ -1,0 +1,189 @@
+"""Auto-chain: run training stages one after another with nobody watching.
+
+For each stage in stages.json: wait while its training runs, train what is
+missing (resuming after a crash), run the stage's pass/fail check (the gate),
+add more training when the gate fails (up to a limit), then go on to the next
+stage. All state is written to disk before acting, so killing and restarting
+the driver continues exactly where it stopped. stages.json is re-read after
+every stage, so stages can be appended while the chain is running.
+
+Stage fields: name, steps, extend_steps, max_extends, train_args (list for
+scripts/train.py), gate (script + args, run with --run runs/<name>; exit 0 =
+pass, 1 = fail, 2 = could not run), on_fail ("stop" or "continue").
+"""
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+from datetime import datetime
+from pathlib import Path
+
+PASS, FAIL, ERROR = 0, 1, 2
+POLL_SECONDS, IDLE_SECONDS, CRASH_PAUSE = 60, 300, 60
+MAX_CRASHES = 3
+STEPS_LINE = re.compile(r"total_timesteps\s*\|\s*(\d+)")
+
+
+def read_json(path, default):
+    path = Path(path)
+    return json.loads(path.read_text()) if path.exists() else default
+
+
+def write_json(path, data):
+    """Write safely: a half-written file is never seen."""
+    path = Path(path)
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(json.dumps(data, indent=2))
+    os.replace(tmp, path)
+
+
+class RealIo:
+    """Talks to the real machine: processes, run folders, scripts."""
+
+    def __init__(self, root, envs=8):
+        self.root, self.envs = Path(root), envs
+
+    def alive(self, name):
+        """Is a train.py for this run name still running?"""
+        out = subprocess.run(["pgrep", "-f", rf"train\.py.*--name {name}( |$)"],
+                             capture_output=True, text=True)
+        return bool(out.stdout.strip())
+
+    def progress(self, name):
+        """Training steps done: progress.json, else the last line of the log."""
+        saved = read_json(self.root / "runs" / name / "progress.json", None)
+        if saved:
+            return int(saved["num_timesteps"])
+        log = self.root / "runs" / f"{name}_train.log"
+        found = STEPS_LINE.findall(log.read_text()) if log.exists() else []
+        return int(found[-1]) if found else 0
+
+    def _run(self, command, log=None):
+        env = dict(os.environ, PYTHONPATH=".")
+        out = open(log, "a") if log else None
+        try:
+            return subprocess.run(command, cwd=self.root, env=env, stdout=out,
+                                  stderr=subprocess.STDOUT if out else None).returncode
+        finally:
+            if out:
+                out.close()
+
+    def train(self, stage, steps):
+        name = stage["name"]
+        command = [sys.executable, "scripts/train.py", *stage["train_args"],
+                   "--steps", str(steps), "--envs", str(self.envs), "--name", name]
+        if (self.root / "runs" / name / "model.zip").exists():
+            command += ["--resume", f"runs/{name}"]
+        return self._run(command, self.root / "runs" / f"{name}_train.log")
+
+    def gate(self, stage):
+        return self._run([sys.executable, *stage["gate"], "--run",
+                          f"runs/{stage['name']}"])
+
+    def notify(self, text):
+        subprocess.run(["osascript", "-e",
+                        f'display notification "{text}" with title "Humanoid chain"'],
+                       capture_output=True)
+
+    def sleep(self, seconds):
+        time.sleep(seconds)
+
+
+class Chain:
+    def __init__(self, io, stages_path, state_path, log_path):
+        self.io, self.stages_path = io, Path(stages_path)
+        self.state_path, self.log_path = Path(state_path), Path(log_path)
+        self.state = read_json(self.state_path, {})
+
+    def log(self, text):
+        stamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        with open(self.log_path, "a") as handle:
+            handle.write(f"{stamp} {text}\n")
+
+    def save(self):
+        write_json(self.state_path, self.state)
+
+    def stage_state(self, stage):
+        return self.state.setdefault(stage["name"], {
+            "status": "new", "extends": 0, "crashes": 0, "target": stage["steps"]})
+
+    def wait_while_alive(self, name):
+        while self.io.alive(name):
+            self.io.sleep(POLL_SECONDS)
+
+    def train_missing(self, stage, st):
+        """Train up to the target. False when it keeps crashing or stalls."""
+        name, before = stage["name"], self.io.progress(stage["name"])
+        steps = st["target"] - before
+        self.log(f"{name}: training {steps} steps (done {before})")
+        code = self.io.train(stage, steps)
+        if code == 0 and self.io.progress(name) > before:
+            return True
+        st["crashes"] += 1
+        self.log(f"{name}: training stopped early (code {code}), crash {st['crashes']}")
+        self.save()
+        if st["crashes"] > MAX_CRASHES:
+            return False
+        self.io.sleep(CRASH_PAUSE)
+        return True
+
+    def run_gate(self, stage):
+        """Run the pass/fail check; an error is retried once."""
+        verdict = self.io.gate(stage)
+        if verdict == ERROR:
+            self.log(f"{stage['name']}: gate could not run, retrying")
+            verdict = self.io.gate(stage)
+        return PASS if verdict == PASS else FAIL
+
+    def give_up(self, stage, st, why):
+        st["status"] = "failed"
+        self.save()
+        self.log(f"{stage['name']}: FAILED ({why}), on_fail={stage['on_fail']}")
+        self.io.notify(f"{stage['name']} failed: {why}")
+        return stage["on_fail"] == "continue"
+
+    def run_stage(self, stage):
+        """Train + gate one stage. True if the chain may go on after it."""
+        st = self.stage_state(stage)
+        if st["status"] == "passed":
+            return True
+        while True:
+            self.wait_while_alive(stage["name"])
+            if self.io.progress(stage["name"]) < st["target"]:
+                if not self.train_missing(stage, st):
+                    return self.give_up(stage, st, "training keeps crashing")
+                continue
+            if self.run_gate(stage) == PASS:
+                st["status"] = "passed"
+                self.save()
+                self.log(f"{stage['name']}: gate PASSED")
+                self.io.notify(f"{stage['name']} passed")
+                return True
+            if st["extends"] >= stage.get("max_extends", 0):
+                return self.give_up(stage, st, "gate failed after extra training")
+            st["extends"] += 1
+            st["target"] += stage["extend_steps"]
+            self.save()
+            self.log(f"{stage['name']}: gate failed, extension {st['extends']}")
+
+    def next_stage(self):
+        """First stage in stages.json that has not passed or failed yet."""
+        for stage in read_json(self.stages_path, []):
+            if self.state.get(stage["name"], {}).get("status") not in ("passed", "failed"):
+                return stage
+        return None
+
+    def run(self, idle_when_done=True):
+        """Go through all stages; wait for new ones when the list is finished."""
+        while True:
+            stage = self.next_stage()
+            if stage is None:
+                if not idle_when_done:
+                    return
+                self.io.sleep(IDLE_SECONDS)
+                continue
+            if not self.run_stage(stage):
+                self.log("chain stopped")
+                return

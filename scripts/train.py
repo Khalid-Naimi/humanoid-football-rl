@@ -6,7 +6,7 @@ from stable_baselines3 import PPO
 from stable_baselines3.common.env_util import make_vec_env
 from stable_baselines3.common.vec_env import SubprocVecEnv, VecNormalize
 
-from humanoid_football.checkpoint import LatestSaver, save_latest
+from humanoid_football.checkpoint import LatestSaver, mark_done
 from humanoid_football.env import FootballEnv
 from humanoid_football.walk_env import WalkEnv
 
@@ -34,6 +34,7 @@ def main():
 
     out = Path("runs") / args.name
     out.mkdir(parents=True, exist_ok=True)
+    (out / "DONE").unlink(missing_ok=True)       # a new training leg has begun
     env_cls, env_kwargs = ((WalkEnv, {}) if args.walk
                            else (FootballEnv, {"stage": args.stage}))
     env = make_vec_env(env_cls, n_envs=args.envs, vec_env_cls=SubprocVecEnv,
@@ -49,7 +50,7 @@ def main():
                                                        else STAND_PPO))
     model.learn(total_timesteps=args.steps, reset_num_timesteps=not args.resume,
                 callback=LatestSaver(out, every_steps=args.save_every))
-    save_latest(model, out)
+    mark_done(model, out)
     print("saved to", out)
 
 
