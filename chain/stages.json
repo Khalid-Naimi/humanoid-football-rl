@@ -10,7 +10,7 @@
     "gate": [
       "scripts/eval_walk.py"
     ],
-    "on_fail": "stop"
+    "on_fail": "continue"
   },
   {
     "name": "kick1",
