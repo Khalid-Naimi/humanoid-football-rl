@@ -10,7 +10,7 @@ from humanoid_football.checkpoint import LatestSaver, mark_done
 from humanoid_football.env import FootballEnv
 from humanoid_football.getup_env import GetUpEnv
 from humanoid_football.getup_track_env import GetUpTrackEnv
-from humanoid_football.host_getup_env import HostGetUpEnv
+from humanoid_football.host_getup_env import HostGetUpEnv, HostTrackGetUpEnv
 from humanoid_football.multicritic import MultiCriticPPO, new_multicritic_ppo
 from humanoid_football.init_utils import new_ppo, soften_stats, widened_start
 from humanoid_football.loco_env import LocoEnv
@@ -37,7 +37,7 @@ def pick_stage(args):
     if args.kick:
         return KickEnv, {}, KICK_PPO
     if args.getup and args.host:
-        return HostGetUpEnv, {}, HOST_PPO
+        return (HostTrackGetUpEnv if args.track else HostGetUpEnv), {}, HOST_PPO
     if args.getup:
         return (GetUpTrackEnv if args.track else GetUpEnv), {}, KICK_PPO
     if args.loco:
@@ -78,7 +78,7 @@ def main():
     env = make_vec_env(env_cls, n_envs=args.envs, vec_env_cls=SubprocVecEnv,
                        env_kwargs=env_kwargs)
     source = args.resume or args.init
-    if args.init and not args.resume and args.track:       # observation grew: widen the old brain
+    if args.init and not args.resume and args.track and not args.host:   # observation grew: widen the old brain
         model, env = widened_start(args.init, env, ppo_settings)
     elif source:
         env = VecNormalize.load(Path(source) / "vecnorm.pkl", env)
@@ -88,7 +88,8 @@ def main():
             soften_stats(env, LocoEnv().new_obs_slots())
     else:
         env = VecNormalize(env, norm_obs=True, norm_reward=not args.host)
-        model = (new_multicritic_ppo if args.host else new_ppo)(env, ppo_settings)
+        model = (new_multicritic_ppo(env, ppo_settings, groups=5 if args.track else 4)
+                 if args.host else new_ppo(env, ppo_settings))
     # --resume keeps the old step count; --init and fresh runs count from 0
     model.learn(total_timesteps=args.steps, reset_num_timesteps=not args.resume,
                 callback=LatestSaver(out, every_steps=args.save_every))

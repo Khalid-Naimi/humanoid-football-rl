@@ -18,7 +18,7 @@ from humanoid_football.checkpoint import snapshot_time
 from humanoid_football.env import FootballEnv
 from humanoid_football.getup_env import GetUpEnv
 from humanoid_football.getup_track_env import GetUpTrackEnv
-from humanoid_football.host_getup_env import HostGetUpEnv
+from humanoid_football.host_getup_env import HostGetUpEnv, HostTrackGetUpEnv
 from humanoid_football.kick_env import KickEnv
 from humanoid_football.loco_env import LocoEnv
 from humanoid_football.view_live import run_is_saved
@@ -97,7 +97,8 @@ def main():
                         help="ordered forward speed in m/s (with --walk)")
     args = parser.parse_args()
     env = (KickEnv() if args.kick else WalkEnv() if args.walk
-           else (HostGetUpEnv() if args.host else GetUpTrackEnv() if args.track else GetUpEnv()) if args.getup else LocoEnv() if args.loco
+           else ((HostTrackGetUpEnv() if args.track else HostGetUpEnv()) if args.host
+              else GetUpTrackEnv() if args.track else GetUpEnv()) if args.getup else LocoEnv() if args.loco
            else FootballEnv(stage=args.stage))
     options = reset_options(args)
     obs, _ = env.reset(options=options)

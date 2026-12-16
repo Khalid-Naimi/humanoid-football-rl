@@ -73,6 +73,7 @@ class GetUpEnv(WalkEnv):
     first_stand_step = None     # step at which he first stood for 0.2 s (None until then)
     _ref = None                 # (motion, start frame) when this episode starts from a human pose
     mimic_scale = 1.0           # how much the copy-the-human reward counts
+    mimic_group = False         # report the copy reward as its own group (own critic)
     episode_steps = EPISODE_STEPS
     _mode = None                # kind of start of this episode
 
@@ -267,10 +268,12 @@ class GetUpEnv(WalkEnv):
         task += bonus - cost
         info["time_cost"] = cost
         info["difficulty"] = self._difficulty.value
+        copy = 0.0
         if self._ref is not None:
-            info["mimic"] = self._mimic(rot)
-            task += info["mimic"]
-        groups = np.array([task, style, smooth, after])      # HoST's reward groups (see multicritic)
+            info["mimic"] = copy = self._mimic(rot)
+        if not self.mimic_group:
+            task, copy = task + copy, None
+        groups = np.array([task, style, smooth, after] + ([] if copy is None else [copy]))
         info["group_rewards"] = groups
         reward = float(groups.sum())
         return reward, False, info

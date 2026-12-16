@@ -68,3 +68,26 @@ def test_gate_style_options_turn_the_pull_off():
     env.reset(seed=0, options={"mode": "back", "assist": 0.0})
     env.step(np.zeros(env.nu))
     assert env.data.xfrc_applied[env.pelvis, 2] == 0.0
+
+
+def test_clip_version_has_five_groups_and_the_target_block(tmp_path):
+    from humanoid_football import motion_retarget as mr
+    from humanoid_football.getup_track_env import TARGET_DIMS
+    from humanoid_football.host_getup_env import HostTrackGetUpEnv
+    plain = HostGetUpEnv()
+    env = HostTrackGetUpEnv(ref_path=None)
+    n = 40
+    q = np.tile(env.default_pos, (n, 1))
+    pos = np.stack([np.zeros(n), np.zeros(n), np.linspace(0.3, 0.93, n)], 1)
+    quat = np.tile([1.0, 0, 0, 0], (n, 1))
+    motions = [{"q": q, "pelvis_pos": pos, "pelvis_quat": quat, "dt": 0.02, "kind": k}
+               for k in ("back", "front", "side")]
+    path = tmp_path / "ref.npz"
+    mr.save_motions(motions, path)
+    env = HostTrackGetUpEnv(ref_path=path)
+    obs, _ = env.reset(seed=0, options={"mode": "back"})
+    assert len(obs) == plain.observation_space.shape[0] + TARGET_DIMS and env._ref is not None
+    _, reward, _, _, info = env.step(np.zeros(env.nu))
+    assert info["group_rewards"].shape == (5,)
+    assert reward == pytest.approx(float(info["group_rewards"].sum()))
+    assert info["group_rewards"][4] == pytest.approx(info["mimic"])

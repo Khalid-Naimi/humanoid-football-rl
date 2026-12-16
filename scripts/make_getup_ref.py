@@ -3,6 +3,7 @@
   python scripts/make_getup_ref.py [--picture runs/getup_ref.png]
 
 Finds every lie-down-then-stand-up in the six fallAndGetUp clips, retargets each
+by world positions (world_retarget: planted feet, nothing below the floor)
 (and its left-right mirror), keeps those that pass the checks and are at most
 7.5 s long, saves assets/getup_ref.npz (git-ignored: LAFAN1 may not be shared).
 """
@@ -12,9 +13,9 @@ from pathlib import Path
 
 import numpy as np
 
-from humanoid_football import bvh_mocap as bm
 from humanoid_football import kick_retarget as kr
 from humanoid_football import motion_retarget as mr
+from humanoid_football import world_retarget as wr
 from humanoid_football.scene import build_model
 from scripts_picture import filmstrip
 
@@ -22,20 +23,12 @@ ROOT = Path(__file__).resolve().parent.parent
 MAX_SECONDS = 7.5
 
 
-def segments_of(path):
-    clip = bm.read_bvh(path)
-    joints = bm.cmu_style_joints(bm.joint_positions(clip))
-    for start, end in mr.getup_segments(joints["head"][:, 2], clip.rate):
-        yield clip.rate, {k: v[start:end] for k, v in joints.items()}
-
-
 def build(rig):
+    """Every get-up in the clips, retargeted by world positions (feet planted), with mirrors."""
     motions, skipped = [], Counter()
     for path in sorted((ROOT / "assets" / "lafan1" / "bvh").glob("fallAndGetUp*.bvh")):
-        for rate, joints in segments_of(path):
-            ref = mr.retarget_motion(rig, joints, rate)
-            report = mr.check_motion(rig, ref)
-            if not report["ok"] or len(ref["q"]) * ref["dt"] > MAX_SECONDS:
+        for ref in wr.retarget_file(rig, path):
+            if len(ref["q"]) * ref["dt"] > MAX_SECONDS:
                 skipped[path.name] += 1
                 continue
             motions += [ref, mr.mirror_motion(rig, ref)]

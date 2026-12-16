@@ -16,9 +16,9 @@ from stable_baselines3.common.running_mean_std import RunningMeanStd
 from stable_baselines3.common.utils import explained_variance, obs_as_tensor
 from torch import nn
 
-GROUPS = ("task", "style", "smooth", "after")      # HoST's four reward groups
-N_GROUPS = len(GROUPS)
-GROUP_WEIGHTS = np.array([2.5, 1.0, 0.1, 1.0])      # HoST: task 2.5, style 1, regularisation 0.1, post-task 1
+GROUPS = ("task", "style", "smooth", "after", "mimic")   # HoST's four reward groups, + copy-the-human
+N_GROUPS = 4                                              # default: HoST's four (mimic is optional)
+GROUP_WEIGHTS = np.array([2.5, 1.0, 0.1, 1.0, 1.5])      # HoST: task 2.5, style 1, regularisation 0.1, post-task 1
 
 
 def group_gae(rewards, values, starts, last_values, last_dones, gamma, lam):
@@ -61,9 +61,16 @@ class ReturnScaler:
 class MultiCriticPolicy(ActorCriticPolicy):
     """Acts like the usual policy; the value head has one output per reward group."""
 
+    def __init__(self, *args, n_groups=N_GROUPS, **kwargs):
+        self.n_groups = n_groups
+        super().__init__(*args, **kwargs)
+
+    def _get_constructor_parameters(self):
+        return {**super()._get_constructor_parameters(), "n_groups": self.n_groups}
+
     def _build(self, lr_schedule):
         super()._build(lr_schedule)
-        self.value_net = nn.Linear(self.mlp_extractor.latent_dim_vf, N_GROUPS)
+        self.value_net = nn.Linear(self.mlp_extractor.latent_dim_vf, self.n_groups)
         nn.init.orthogonal_(self.value_net.weight, gain=1.0)
         nn.init.zeros_(self.value_net.bias)
         self.optimizer = self.optimizer_class(self.parameters(), lr=lr_schedule(1),
@@ -74,9 +81,13 @@ class MultiCriticPPO(PPO):
     """PPO with one critic per reward group (the environment gives info['group_rewards'])."""
 
     def __init__(self, policy, env, **kwargs):
+        self._scaler, self._batch = None, None
         super().__init__(MultiCriticPolicy if policy == "MlpPolicy" else policy, env, **kwargs)
-        self._scaler = ReturnScaler(N_GROUPS, self.gamma)
-        self._batch = None
+
+    def _setup_model(self):
+        super()._setup_model()
+        if self._scaler is None:           # a loaded model brings its own (with its statistics)
+            self._scaler = ReturnScaler(self.policy.n_groups, self.gamma)
 
     def _excluded_save_params(self):
         return super()._excluded_save_params() + ["_batch"]       # the last rollout is not worth saving
@@ -116,7 +127,7 @@ class MultiCriticPPO(PPO):
         data = {key: np.stack(items) for key, items in store.items()}
         adv, ret = group_gae(data["rew"], data["val"], data["start"], last_values, dones,
                              self.gamma, self.gae_lambda)
-        data.update(adv=adv, ret=ret, mixed=combine_advantages(adv, GROUP_WEIGHTS))
+        data.update(adv=adv, ret=ret, mixed=combine_advantages(adv, GROUP_WEIGHTS[:adv.shape[-1]]))
         self._batch = {k: v.reshape(-1, *v.shape[2:]) for k, v in data.items()}
         callback.on_rollout_end()
         return True
@@ -176,7 +187,9 @@ class MultiCriticPPO(PPO):
         record("train/n_updates", self._n_updates, exclude="tensorboard")
 
 
-def new_multicritic_ppo(venv, settings, gamma=0.995):
+def new_multicritic_ppo(venv, settings, gamma=0.995, groups=N_GROUPS):
     """A fresh multi-critic brain (HoST uses a long horizon: gamma 0.995)."""
+    kwargs = {**settings.get("policy_kwargs", {}), "n_groups": groups}
+    settings = {**settings, "policy_kwargs": kwargs}
     return MultiCriticPPO("MlpPolicy", venv, device="cpu", verbose=1, tensorboard_log=None,
                           gamma=gamma, gae_lambda=0.95, clip_range=0.2, ent_coef=0.001, **settings)
