@@ -59,3 +59,40 @@ def test_last_done_is_the_newest_stage_with_a_saved_run(tmp_path):
         (tmp_path / "runs" / name).mkdir(parents=True)
         (tmp_path / "runs" / name / "progress.json").write_text(json.dumps({"num_timesteps": 5}))
     assert vl.last_trained(STAGES + [{"name": "getup1", "steps": 1, "train_args": ["--getup"]}], tmp_path) == "getup1"
+
+
+def test_train_pid_is_read_from_a_ps_line_with_pid():
+    lines = ["  101 /usr/bin/python scripts/chain.py",
+             " 4242 /usr/bin/python scripts/train.py --getup --name getup2 --init runs/getup1"]
+    assert vl.train_pid(lines, "getup2") == 4242
+    assert vl.train_pid(lines, "kick1") is None
+
+
+def test_code_stamp_changes_when_a_source_file_is_edited(tmp_path):
+    package = tmp_path / "humanoid_football"
+    package.mkdir()
+    (tmp_path / "scripts").mkdir()
+    source = package / "env.py"
+    source.write_text("a = 1")
+    first = vl.code_stamp(tmp_path)
+    assert vl.code_stamp(tmp_path) == first
+    import os
+    os.utime(source, (first + 10, first + 10))
+    assert vl.code_stamp(tmp_path) == first + 10
+
+
+def test_code_stamp_of_an_empty_folder_is_zero(tmp_path):
+    assert vl.code_stamp(tmp_path) == 0.0
+
+
+def test_viewer_is_stale_when_stage_training_process_or_code_changed():
+    base = ("getup2", 4242, 100.0)
+    assert not vl.is_stale(base, ("getup2", 4242, 100.0))
+    assert vl.is_stale(base, ("getup2", 4300, 100.0))      # training restarted (new code)
+    assert vl.is_stale(base, ("getup2", 4242, 101.0))      # source edited
+    assert vl.is_stale(base, ("loco1", 4242, 100.0))
+    assert vl.is_stale(None, base)
+
+
+def test_a_pause_between_trainings_does_not_make_the_viewer_stale():
+    assert not vl.is_stale(("getup2", 4242, 100.0), ("getup2", None, 100.0))

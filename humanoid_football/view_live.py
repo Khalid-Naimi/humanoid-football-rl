@@ -16,6 +16,31 @@ def running_stage(process_lines, known=None):
     return None
 
 
+def train_pid(process_lines, name):
+    """Process id of the train.py running stage `name`, from `ps -eo pid,args` lines."""
+    for line in process_lines:
+        found = NAME.search(line)
+        if found and found.group(1) == name:
+            return int(line.split(None, 1)[0])
+    return None
+
+
+def code_stamp(root):
+    """Newest edit time of the code a viewer runs (the package and the scripts)."""
+    times = [path.stat().st_mtime for folder in ("humanoid_football", "scripts")
+             for path in (Path(root) / folder).glob("*.py")]
+    return max(times, default=0.0)
+
+
+def is_stale(shown, now):
+    """True when the open window no longer matches: other stage, training restarted, code edited.
+
+    Both are (stage, training pid, code stamp); no pid now (between trainings) is not a change."""
+    if shown is None or shown[0] != now[0] or shown[2] != now[2]:
+        return True
+    return now[1] is not None and shown[1] != now[1]
+
+
 def last_trained(stages, root):
     """The stage whose run folder was saved most recently (None if none has one)."""
     best, newest = None, -1.0
