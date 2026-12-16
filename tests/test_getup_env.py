@@ -98,13 +98,14 @@ def test_a_full_action_moves_a_joint_much_further_than_the_walker():
     assert abs(env.data.ctrl[knee] - env.default_pos[knee]) > 0.5
 
 
-def test_help_force_is_applied_near_upright_only():
+def test_help_force_stops_once_the_task_is_at_full_difficulty():
     env = GetUpEnv()
     env.reset(seed=0, options={"mode": "stand", "assist": 0.6})
     env.data.qpos[2] = 0.6                           # lower the pelvis: mid height
     mujoco.mj_forward(env.model, env.data)
     env.step(np.zeros(env.nu))
     assert env.data.xfrc_applied[env.pelvis][2] > 100.0
+    env._difficulty.value = 1.0                      # lying help has faded away completely
     env.reset(seed=1, options={"mode": "back", "assist": 0.6})
     env.step(np.zeros(env.nu))
     assert env.data.xfrc_applied[env.pelvis][2] == 0.0

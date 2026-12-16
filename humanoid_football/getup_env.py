@@ -13,6 +13,7 @@ import mujoco
 import numpy as np
 from gymnasium import spaces
 
+from humanoid_football import getup_curriculum as cur
 from humanoid_football import getup_rewards as gr
 from humanoid_football import motion_retarget as mr
 from humanoid_football.walk_env import FAR_AWAY, WalkEnv
@@ -82,6 +83,7 @@ class GetUpEnv(WalkEnv):
         self._reach_up[neck] = np.minimum(self._reach_up[neck], NECK_REACH)     # no head whipping
         self._reach_down[neck] = np.minimum(self._reach_down[neck], NECK_REACH)
         self._mass = float(self.model.body_subtreemass[self.pelvis])
+        self._difficulty = cur.Difficulty()
         self._ready = True
         size = len(self._observe(np.zeros(self.nu)))
         self.observation_space = spaces.Box(-np.inf, np.inf, (size,), np.float64)
@@ -113,6 +115,8 @@ class GetUpEnv(WalkEnv):
             contacts, last_action]).astype(np.float64)
 
     def reset(self, seed=None, options=None):
+        if self._ref is not None and self.steps > 0:       # judge the try that just ended
+            self._difficulty.record(self.first_stand_step is not None)
         super(WalkEnv, self).reset(seed=seed)
         options = options or {}
         self.put_ball([*FAR_AWAY, 0.11])
@@ -143,7 +147,9 @@ class GetUpEnv(WalkEnv):
         """Reference state initialisation: any pose along a real human get-up."""
         rng, data = self.np_random, self.data
         motion = self._refs[int(rng.integers(len(self._refs)))]
-        index = int(rng.integers(0, max(1, int(0.9 * len(motion["q"])))))
+        first, last = cur.ref_start_range(len(motion["q"]), self._difficulty.value,
+                                          rng.random() < cur.FULL_RANGE_CHANCE)
+        index = int(rng.integers(first, last))
         self._ref = (motion, index)
         yaw = axis_angle_quat([0, 0, 1], rng.uniform(-np.pi, np.pi))
         data.qpos[:2] = 0.0
@@ -205,8 +211,9 @@ class GetUpEnv(WalkEnv):
 
     def step(self, action):
         pelvis_z = self.data.xpos[self.pelvis][2]
-        self.data.xfrc_applied[self.pelvis, 2] = gr.assist_force(
-            self.assist, self._mass, self._upright(), pelvis_z)
+        self.data.xfrc_applied[self.pelvis, 2] = max(
+            gr.assist_force(self.assist, self._mass, self._upright(), pelvis_z),
+            cur.lift_force(self.assist, self._difficulty.value, self._mass, pelvis_z))
         obs, reward, terminated, truncated, info = super().step(action)
         if info["success"]:
             truncated = True
@@ -239,6 +246,7 @@ class GetUpEnv(WalkEnv):
         bonus, cost = self._speed_terms()
         reward += bonus - cost
         info["time_cost"] = cost
+        info["difficulty"] = self._difficulty.value
         if self._ref is not None:
             info["mimic"] = self._mimic(rot)
             reward += info["mimic"]
