@@ -20,6 +20,7 @@ from humanoid_football.getup_env import GetUpEnv
 from humanoid_football.getup_track_env import GetUpTrackEnv
 from humanoid_football.kick_env import KickEnv
 from humanoid_football.loco_env import LocoEnv
+from humanoid_football.view_live import run_is_saved
 from humanoid_football.walk_env import WalkEnv
 
 
@@ -100,6 +101,9 @@ def main():
     if args.walk:
         obs = order_speed(env, args.speed)
     steps = [0]
+    while args.run and not run_is_saved(args.run):       # a new stage has no save yet: wait for it
+        print("waiting for the first save of", args.run, flush=True)
+        time.sleep(10)
     act = load_policy(args.run, env, steps) if args.run else (
         lambda _obs: np.zeros(env.nu))
     loaded_at = snapshot_time(args.run) if args.run else None

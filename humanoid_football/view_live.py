@@ -69,3 +69,8 @@ def read_json(path, default):
         return json.loads(Path(path).read_text())
     except (OSError, ValueError):
         return default
+
+
+def run_is_saved(folder):
+    """True once a training run has written the robot the viewer needs (first save comes after a while)."""
+    return all((Path(folder) / name).exists() for name in ("model.zip", "vecnorm.pkl"))

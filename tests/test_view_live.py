@@ -102,3 +102,11 @@ def test_viewer_command_passes_the_track_flag_for_clip_following_getup():
     stage = {"name": "getup3", "steps": 60, "train_args": ["--getup", "--track"]}
     command = vl.viewer_command(stage, {}, "py")
     assert command[2:4] == ["--getup", "--track"] and "runs/getup3" in command
+
+
+def test_run_is_saved_only_when_both_files_exist(tmp_path):
+    assert not vl.run_is_saved(tmp_path)
+    (tmp_path / "model.zip").write_text("x")
+    assert not vl.run_is_saved(tmp_path)
+    (tmp_path / "vecnorm.pkl").write_text("x")
+    assert vl.run_is_saved(tmp_path)
