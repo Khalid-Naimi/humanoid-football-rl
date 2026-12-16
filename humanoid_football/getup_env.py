@@ -1,0 +1,181 @@
+"""Get up from the ground (back, front, side or tumbled) and stay standing.
+
+The robot is dropped in a random lying pose and must stand (see
+`getup_rewards.is_standing`) and stay up for 2 s; that ends the episode as a
+success. Unlike the walker, one action unit moves a joint by 70% of its half
+range (getting up needs big moves); smoothness is paid for by the rewards.
+Half of the episodes get an upward help force on the pelvis that works only
+near upright (HoST's force curriculum, simplified), the other half get none.
+"""
+import mujoco
+import numpy as np
+from gymnasium import spaces
+
+from humanoid_football import getup_rewards as gr
+from humanoid_football.walk_env import FAR_AWAY, WalkEnv
+from humanoid_football.walk_pose import kind
+
+EPISODE_STEPS = 400             # 8 s at 50 Hz
+HOLD_STEPS = 100                # 2 s standing = success
+SETTLE_STEPS = 60               # 1.2 s of falling and settling before the episode
+MODES = ("back", "front", "side", "random", "stand", "squat")
+MODE_WEIGHTS = (0.25, 0.25, 0.15, 0.10, 0.05, 0.20)
+# squat start (reverse curriculum: the last part of a get-up is learnt first)
+SQUAT_HIP, SQUAT_KNEE, SQUAT_PITCH, SQUAT_Z, SQUAT_NOISE = -1.6, 2.0, 0.5, 0.55, 0.05
+SQUAT_SETTLE_STEPS = 20          # short: the squat is a start, not a rest pose
+JOINT_NOISE = 0.25              # rad, random limb positions of the fallen pose
+ACTION_FRACTION, MAX_ACTION = 0.7, 1.2      # one action unit, share of the half range
+DROP_HEIGHT = {"back": 0.45, "front": 0.45, "side": 0.45, "random": 1.15}
+BODIES = ("head",)
+
+
+def axis_angle_quat(axis, angle):
+    quat = np.zeros(4)
+    mujoco.mju_axisAngle2Quat(quat, np.asarray(axis, dtype=np.float64), angle)
+    return quat
+
+
+def multiply(first, second):
+    out = np.zeros(4)
+    mujoco.mju_mulQuat(out, first, second)
+    return out
+
+
+def lying_orientation(mode, rng):
+    """Random orientation (quaternion) of the pelvis for a lying start."""
+    yaw = axis_angle_quat([0, 0, 1], rng.uniform(-np.pi, np.pi))
+    if mode == "random":
+        quat = rng.normal(size=4)
+        return multiply(yaw, quat / np.linalg.norm(quat))
+    if mode == "back":
+        base = axis_angle_quat([0, 1, 0], -np.pi / 2)     # chest faces the sky
+    elif mode == "front":
+        base = axis_angle_quat([0, 1, 0], np.pi / 2)
+    else:
+        base = axis_angle_quat([1, 0, 0], rng.choice([-1.0, 1.0]) * np.pi / 2)
+    wobble = axis_angle_quat(rng.normal(size=3), rng.normal(0.0, 0.3))
+    return multiply(multiply(yaw, base), wobble)
+
+
+class GetUpEnv(WalkEnv):
+    """Observation = body state, head height, feet contact, last action."""
+
+    assist = 0.0                # help level of this episode (share of body weight)
+    held = 0                    # steps in a row spent standing
+    _ready = False              # True once WalkEnv has built feet/floor ids
+    _bid = None
+
+    def __init__(self, **kwargs):
+        super().__init__(max_steps=EPISODE_STEPS, **kwargs)
+        low, high = self.model.actuator_ctrlrange.T
+        half = (high - low) / 2
+        self._ctrl_scale = np.minimum(ACTION_FRACTION * half, MAX_ACTION)
+        self._ctrl_offset = np.clip(self.default_pos, low, high)
+        self._mass = float(self.model.body_subtreemass[self.pelvis])
+        self._ready = True
+        size = len(self._observe(np.zeros(self.nu)))
+        self.observation_space = spaces.Box(-np.inf, np.inf, (size,), np.float64)
+
+    def _body(self, name):
+        if self._bid is None:
+            self._bid = {n: mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_BODY, n)
+                         for n in BODIES}
+        return self._bid[name]
+
+    # ---- Gymnasium API -----------------------------------------------------
+    def _observe(self, last_action):
+        rot = self._pelvis_rot()
+        data = self.data
+        contacts = (np.array(self._feet_on_ground(), dtype=float)
+                    if self._ready else np.zeros(2))
+        return np.concatenate([
+            rot.T @ np.array([0.0, 0.0, -1.0]),
+            [data.xpos[self.pelvis][2], data.xpos[self._body("head")][2]],
+            data.qpos[7:7 + self.nu],
+            rot.T @ data.qvel[:3], data.qvel[3:6],
+            data.qvel[6:6 + self.nu],
+            contacts, last_action]).astype(np.float64)
+
+    def reset(self, seed=None, options=None):
+        super(WalkEnv, self).reset(seed=seed)
+        options = options or {}
+        self.put_ball([*FAR_AWAY, 0.11])
+        mode = options.get("mode") or str(self.np_random.choice(MODES, p=MODE_WEIGHTS))
+        self.assist = (float(options["assist"]) if "assist" in options
+                       else gr.sample_assist(self.np_random))
+        if mode == "stand":
+            self._start_in_default_pose()
+        elif mode == "squat":
+            self._start_squatting()
+        else:
+            self._drop_fallen(mode)
+        self.steps, self.held = 0, 0
+        self.last_action = np.zeros(self.nu)
+        return self._observe(self.last_action), {"mode": mode}
+
+    def _start_squatting(self):
+        """Deep squat leaning forward, held for a moment: a get-up already half done."""
+        rng, data = self.np_random, self.data
+        hip = SQUAT_HIP + rng.normal(0.0, SQUAT_NOISE)      # same on both legs
+        knee = SQUAT_KNEE + rng.normal(0.0, SQUAT_NOISE)
+        angle = {"hip_y": hip, "knee_y": knee, "ankle_y": -(hip + knee)}
+        pose = np.array([angle.get(kind(n), d) for n, d in zip(self._names, self.default_pos)])
+        pose = np.clip(pose, self._ctrl_low, self._ctrl_high)
+        data.qpos[:2], data.qpos[2] = 0.0, SQUAT_Z
+        yaw = axis_angle_quat([0, 0, 1], rng.uniform(-np.pi, np.pi))
+        data.qpos[3:7] = multiply(yaw, axis_angle_quat([0, 1, 0], SQUAT_PITCH))
+        data.qvel[:] = 0.0
+        data.qpos[7:7 + self.nu] = pose
+        data.ctrl[:] = pose
+        mujoco.mj_forward(self.model, data)
+        for _ in range(SQUAT_SETTLE_STEPS * self.frame_skip):
+            mujoco.mj_step(self.model, data)
+
+    def _drop_fallen(self, mode):
+        """Drop the robot in a random lying pose and let it settle on the floor."""
+        rng, data = self.np_random, self.data
+        data.qpos[:2] = 0.0
+        data.qpos[2] = DROP_HEIGHT[mode]
+        data.qpos[3:7] = lying_orientation(mode, rng)
+        pose = np.clip(self.default_pos + rng.normal(0.0, JOINT_NOISE, self.nu),
+                       self._ctrl_low, self._ctrl_high)
+        data.qpos[7:7 + self.nu] = pose
+        data.ctrl[:] = pose
+        mujoco.mj_forward(self.model, data)
+        for _ in range(SETTLE_STEPS * self.frame_skip):
+            mujoco.mj_step(self.model, data)
+
+    def step(self, action):
+        pelvis_z = self.data.xpos[self.pelvis][2]
+        self.data.xfrc_applied[self.pelvis, 2] = gr.assist_force(
+            self.assist, self._mass, self._upright(), pelvis_z)
+        obs, reward, terminated, truncated, info = super().step(action)
+        if info["success"]:
+            truncated = True
+        return obs, reward, terminated, bool(truncated), info
+
+    # ---- rewards -----------------------------------------------------------
+    def _score(self, action):
+        data = self.data
+        pelvis_z = data.xpos[self.pelvis][2]
+        head_z = data.xpos[self._body("head")][2]
+        upright = self._upright()
+        standing = gr.is_standing(pelvis_z, head_z, upright)
+        self.held = self.held + 1 if standing else 0
+        feet_xy = np.mean([data.xpos[b][:2] for b in self._foot_bodies], axis=0)
+        pose_err = float(np.mean((data.qpos[7:7 + self.nu] - self.default_pos) ** 2))
+        rot = self._pelvis_rot()
+        limit = np.maximum(self.model.actuator_forcerange[:, 1], 1e-8)
+        effort = float(np.mean((data.actuator_force / limit) ** 2))
+        diff = np.asarray(action) - np.asarray(self.last_action)
+        reward = (gr.height_reward(pelvis_z, head_z) + gr.upright_reward(upright)
+                  + gr.post_standing_reward(standing, rot.T @ data.qvel[:3],
+                                            data.qvel[3:6], pose_err)
+                  + gr.support_reward(pelvis_z, data.xpos[self.pelvis][:2], feet_xy)
+                  - gr.ACTION_RATE_WEIGHT * float(np.sum(diff ** 2))
+                  - gr.SELF_CONTACT_WEIGHT * self._self_contact_count()
+                  - gr.EFFORT_WEIGHT * effort)
+        info = {"fell": False, "standing": standing, "held": self.held,
+                "success": self.held >= HOLD_STEPS, "pelvis_z": float(pelvis_z),
+                "head_z": float(head_z), "upright": upright}
+        return reward, False, info

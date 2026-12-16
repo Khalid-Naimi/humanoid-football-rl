@@ -188,7 +188,7 @@ def sample_episode_mode(rng):
 
 def stand_still_reward(command, on_ground, velocity_xy, pelvis_z=STAND_HEIGHT):
     """Paid only when ordered to stand: feet down, no sliding, standing tall."""
-    if tuple(command) != (0.0, 0.0) or not all(on_ground):
+    if any(v != 0.0 for v in command) or not all(on_ground):
         return 0.0
     return (STAND_WEIGHT
             * track(float(np.sum(np.square(velocity_xy))), STAND_SPEED_STD ** 2)

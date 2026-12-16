@@ -8,6 +8,9 @@ from stable_baselines3.common.vec_env import SubprocVecEnv, VecNormalize
 
 from humanoid_football.checkpoint import LatestSaver, mark_done
 from humanoid_football.env import FootballEnv
+from humanoid_football.getup_env import GetUpEnv
+from humanoid_football.init_utils import soften_stats
+from humanoid_football.loco_env import LocoEnv
 from humanoid_football.kick_env import KickEnv
 from humanoid_football.walk_env import WalkEnv
 
@@ -23,6 +26,19 @@ KICK_PPO = {**WALK_PPO, "policy_kwargs": {**WALK_PPO["policy_kwargs"],
                                           "log_std_init": -1.0}}
 
 
+def pick_stage(args):
+    """(environment class, its arguments, PPO settings) for the chosen stage flag."""
+    if args.kick:
+        return KickEnv, {}, KICK_PPO
+    if args.getup:
+        return GetUpEnv, {}, KICK_PPO
+    if args.loco:
+        return LocoEnv, {}, WALK_PPO
+    if args.walk:
+        return WalkEnv, {}, WALK_PPO
+    return FootballEnv, {"stage": args.stage}, STAND_PPO
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--stage", type=int, default=0, choices=[0, 1, 2, 3])
@@ -30,6 +46,10 @@ def main():
                         help="train the speed-command walker (ignores --stage)")
     parser.add_argument("--kick", action="store_true",
                         help="learn to copy the reference kick (ignores --stage)")
+    parser.add_argument("--getup", action="store_true",
+                        help="learn to stand up from the ground (ignores --stage)")
+    parser.add_argument("--loco", action="store_true",
+                        help="walk, run, back-pedal, side-step, pushes (ignores --stage)")
     parser.add_argument("--steps", type=int, default=1_000_000)
     parser.add_argument("--envs", type=int, default=8)
     parser.add_argument("--name", default="run")
@@ -42,20 +62,20 @@ def main():
     out = Path("runs") / args.name
     out.mkdir(parents=True, exist_ok=True)
     (out / "DONE").unlink(missing_ok=True)       # a new training leg has begun
-    env_cls, env_kwargs = ((KickEnv, {}) if args.kick else (WalkEnv, {}) if args.walk
-                           else (FootballEnv, {"stage": args.stage}))
+    env_cls, env_kwargs, ppo_settings = pick_stage(args)
     env = make_vec_env(env_cls, n_envs=args.envs, vec_env_cls=SubprocVecEnv,
                        env_kwargs=env_kwargs)
     source = args.resume or args.init
     if source:
         env = VecNormalize.load(Path(source) / "vecnorm.pkl", env)
         model = PPO.load(Path(source) / "model", env=env, device="cpu")
+        if args.init and args.loco:
+            soften_stats(env, LocoEnv().new_obs_slots())
     else:
         env = VecNormalize(env, norm_obs=True, norm_reward=True)
         model = PPO("MlpPolicy", env, device="cpu", verbose=1,
                     tensorboard_log=None, gamma=0.99, gae_lambda=0.95,
-                    clip_range=0.2, ent_coef=0.001, **(KICK_PPO if args.kick else WALK_PPO if args.walk
-                                                       else STAND_PPO))
+                    clip_range=0.2, ent_coef=0.001, **ppo_settings)
     # --resume keeps the old step count; --init and fresh runs count from 0
     model.learn(total_timesteps=args.steps, reset_num_timesteps=not args.resume,
                 callback=LatestSaver(out, every_steps=args.save_every))

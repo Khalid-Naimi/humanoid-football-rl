@@ -87,7 +87,7 @@ class WalkEnv(FootballEnv):
     def _observe(self, last_action):
         rot = self._pelvis_rot()
         heading = yaw_of(rot)
-        order = [self.command[0], 0.0, self.command[1]]
+        order = list(self._order())
         return np.concatenate([
             rot.T @ np.array([0.0, 0.0, -1.0]),         # which way is down
             [self.data.xpos[self.pelvis][2]],            # pelvis height
@@ -103,7 +103,7 @@ class WalkEnv(FootballEnv):
         obs, info = super().reset(seed=seed, options=options)
         self.put_ball([*FAR_AWAY, 0.11])
         self._stand_episode = wr.sample_episode_mode(self.np_random)
-        self.command = wr.sample_command(self.np_random, self._stand_episode)
+        self.command = self._sample_command()
         self.phase = float(self.np_random.random())
         self._start_in_default_pose()
         self._foot_floor_z = np.array([self.data.xpos[b][2]
@@ -126,6 +126,22 @@ class WalkEnv(FootballEnv):
         return bool(self.data.xpos[self.pelvis][2] < 0.55
                     or self._upright() < TILT_LIMIT)
 
+    def _order(self):
+        """(forward m/s, sideways m/s, turn rad/s) the robot is told to do."""
+        return self.command[0], 0.0, self.command[1]
+
+    def _sample_command(self):
+        return wr.sample_command(self.np_random, self._stand_episode)
+
+    def _gait_freq(self):
+        return wr.gait_freq(self.command[0])
+
+    def _gait_reward(self, on_ground):
+        return wr.gait_reward(self.phase, on_ground)
+
+    def _no_fly(self, on_ground):
+        return wr.no_fly_penalty(on_ground)
+
     def _reference_reward(self):
         scale = float(np.clip(self.command[0], 0.4, 1.0))
         return wr.reference_reward(self.data.qpos[7:7 + self.nu], self._names,
@@ -136,30 +152,30 @@ class WalkEnv(FootballEnv):
         heading = yaw_of(self._pelvis_rot())
         vel = to_local(self.data.qvel[:3], heading)[:2]
         yaw_rate = float(self.data.cvel[self.pelvis][2])
-        order = (self.command[0], 0.0)
+        forward, sideways, turn = self._order()
         height, speed = self._foot_state()
-        walking = self.command != (0.0, 0.0)
+        walking = any(v != 0.0 for v in (forward, sideways, turn))
         on_ground = self._feet_on_ground()
-        reward = (wr.speed_reward(vel, yaw_rate, order, self.command[1])
+        reward = (wr.speed_reward(vel, yaw_rate, (forward, sideways), turn)
                   + wr.upright_reward(self._upright())
                   + wr.pose_reward(self.data.qpos[7:7 + self.nu],
                                    self.default_pos, self._std[walking])
                   - wr.clearance_penalty(height, speed) * walking
-                  + wr.gait_reward(self.phase, on_ground) * walking
+                  + self._gait_reward(on_ground) * walking
                   + self._reference_reward() * walking
                   - wr.slip_penalty(speed, on_ground)
-                  - wr.no_fly_penalty(on_ground)
-                  + wr.stand_still_reward(self.command, on_ground, vel,
+                  - self._no_fly(on_ground)
+                  + wr.stand_still_reward(self._order(), on_ground, vel,
                                           self.data.xpos[self.pelvis][2])
                   - wr.self_contact_penalty(self._self_contact_forces())
                   - wr.body_rate_penalty(self.data.cvel[self.pelvis][:2])
                   - wr.action_rate_penalty(action, self.last_action))
         fell = self._fallen()
         info = {"fell": fell, "command": self.command,
-                "forward_speed": float(vel[0]), "yaw_rate": yaw_rate,
+                "forward_speed": float(vel[0]), "side_speed": float(vel[1]),
+                "yaw_rate": yaw_rate,
                 "foot_height": height.tolist()}
-        self.phase = wr.next_phase(self.phase, self.dt,
-                                   wr.gait_freq(self.command[0]))
+        self.phase = wr.next_phase(self.phase, self.dt, self._gait_freq())
         if self.steps % COMMAND_STEPS == 0:
-            self.command = wr.sample_command(self.np_random, self._stand_episode)
+            self.command = self._sample_command()
         return reward, fell, info
