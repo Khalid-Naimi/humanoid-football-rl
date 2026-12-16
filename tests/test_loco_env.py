@@ -105,7 +105,8 @@ def test_one_step_delay_applies_the_previous_action():
     assert e.data.ctrl[knee] > e.default_pos[knee] + 0.3             # the first action lands
 
 
-def test_push_gives_a_short_horizontal_force_then_stops():
+def test_push_gives_a_short_horizontal_force_then_stops(monkeypatch):
+    monkeypatch.setattr(le, "PUSH_FIRST", 5)
     e = LocoEnv(randomize=False)
     e.reset(seed=0, options={"push": 300.0})
     seen = []
@@ -116,7 +117,7 @@ def test_push_gives_a_short_horizontal_force_then_stops():
             break
     assert max(seen) > 80.0 and min(seen) == 0.0
     assert e.data.xfrc_applied[e.pelvis][2] == 0.0
-    assert sum(f > 0 for f in seen) < 0.3 * len(seen)
+    assert sum(f > 0 for f in seen) == le.PUSH_STEPS         # one shove only
 
 
 def test_no_push_without_the_option_when_not_randomising():
@@ -161,3 +162,47 @@ def test_gate_options_set_the_order_and_turn_randomisation_off():
     assert e.command == (2.0, 0.0, 0.0)
     assert np.allclose(e.model.body_mass, e._base_mass)
     assert e._delay == 0
+
+
+def test_clock_matches_the_walker_up_to_one_m_per_s():
+    from humanoid_football import walk_rewards as wr
+    for speed in (0.0, 0.3, 0.6, 1.0):
+        assert le.loco_freq(speed) == pytest.approx(wr.gait_freq(speed))
+
+
+def test_walking_gait_terms_fade_out_between_walk_and_run():
+    assert le.gait_weight(1.0) == 1.0 and le.gait_weight(2.0) == 0.0
+    assert 0.0 < le.gait_weight(1.4) < 1.0
+
+
+def test_speed_reward_is_wider_for_fast_orders(env):
+    env.command = (2.0, 0.0, 0.0)
+    near = env._speed_reward([1.8, 0.0], 0.0, [2.0, 0.0], 0.0)
+    slow = env._speed_reward([1.0, 0.0], 0.0, [2.0, 0.0], 0.0)
+    assert near > slow > 0.1
+    env.command = (0.5, 0.0, 0.0)
+    assert env._speed_reward([0.5, 0.0], 0.0, [0.5, 0.0], 0.0) > \
+        env._speed_reward([0.0, 0.0], 0.0, [0.5, 0.0], 0.0)
+
+
+def test_feet_friction_is_randomised_with_the_floor():
+    e = LocoEnv()
+    values = set()
+    for seed in range(8):
+        e.reset(seed=seed)
+        ratio = e.model.geom_friction[e._soles, 0] / e._base_sole_friction
+        assert np.allclose(ratio, ratio[0])
+        assert le.FRICTION_RANGE[0] - 1e-9 <= ratio[0] <= le.FRICTION_RANGE[1] + 1e-9
+        values.add(round(float(ratio[0]), 4))
+    assert len(values) > 4
+    e.reset(seed=0, options={"randomize": False})
+    assert np.allclose(e.model.geom_friction[e._soles, 0], e._base_sole_friction)
+
+
+def test_observation_shows_the_newest_action_even_with_delay():
+    e = LocoEnv(randomize=False)
+    e.reset(seed=0)
+    e._delay = 1
+    action = np.full(e.nu, 0.25)
+    obs, *_ = e.step(action)
+    assert np.allclose(obs[-e.nu:], action)

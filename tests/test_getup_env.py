@@ -136,3 +136,11 @@ def test_squat_start_is_half_way_up_not_lying_and_not_standing():
 
 def test_squat_is_in_the_random_mix():
     assert "squat" in MODES and abs(sum(MODE_WEIGHTS) - 1.0) < 1e-9
+
+
+def test_full_actions_reach_the_joint_limits_and_zero_is_the_default_pose():
+    env = GetUpEnv()
+    low, high = env._ctrl_low, env._ctrl_high
+    up, down = env._ctrl_target(np.ones(env.nu)), env._ctrl_target(-np.ones(env.nu))
+    assert np.allclose(np.clip(up, low, high), high) and np.allclose(np.clip(down, low, high), low)
+    assert np.allclose(env._ctrl_target(np.zeros(env.nu)), np.clip(env.default_pos, low, high))

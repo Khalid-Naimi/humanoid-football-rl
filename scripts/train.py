@@ -69,7 +69,7 @@ def main():
     if source:
         env = VecNormalize.load(Path(source) / "vecnorm.pkl", env)
         model = PPO.load(Path(source) / "model", env=env, device="cpu")
-        if args.init and args.loco:
+        if args.init and not args.resume and args.loco:
             soften_stats(env, LocoEnv().new_obs_slots())
     else:
         env = VecNormalize(env, norm_obs=True, norm_reward=True)

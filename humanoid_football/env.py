@@ -129,9 +129,13 @@ class FootballEnv(gym.Env):
         self.last_action = np.zeros(self.nu)
         return self._observe(self.last_action), {}
 
+    def _ctrl_target(self, action):
+        """Motor targets (rad) for an action in [-1, 1]."""
+        return action * self._ctrl_scale + self._ctrl_offset
+
     def step(self, action):
         action = np.clip(np.asarray(action, dtype=np.float64), -1.0, 1.0)
-        self.data.ctrl[:] = np.clip(action * self._ctrl_scale + self._ctrl_offset,
+        self.data.ctrl[:] = np.clip(self._ctrl_target(action),
                                     self._ctrl_low, self._ctrl_high)
         for _ in range(self.frame_skip):
             self._ball_air.apply(self.data)

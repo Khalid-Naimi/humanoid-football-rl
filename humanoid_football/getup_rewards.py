@@ -24,7 +24,7 @@ ACTION_RATE_WEIGHT = 0.01       # HoST uses a tiny weight too; big ones freeze e
 SELF_CONTACT_WEIGHT = 0.02
 EFFORT_WEIGHT = 0.002
 ASSIST_CHANCE, MAX_ASSIST = 0.5, 0.6       # share of body weight (HoST ~0.6 at the start)
-ASSIST_MIN_UPRIGHT, ASSIST_MIN_Z, ASSIST_MAX_Z = 0.85, 0.35, 0.85
+ASSIST_MIN_UPRIGHT, ASSIST_MIN_Z, ASSIST_MAX_Z = 0.85, 0.35, 0.78   # below MIN_PELVIS: help never counts as standing
 GRAVITY = 9.81
 
 

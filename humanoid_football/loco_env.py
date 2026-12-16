@@ -14,10 +14,11 @@ from humanoid_football import walk_rewards as wr
 from humanoid_football.walk_env import WalkEnv
 
 MAX_RUN, MAX_BACK, MAX_SIDE, MAX_TURN = 2.0, 0.6, 0.5, 1.0     # m/s, m/s, m/s, rad/s
-RUN_SPEED = 1.4                 # above this the feet may leave the ground together
+RUN_FADE = (1.2, 1.6)           # m/s: walking-gait terms fade out here (running has flight)
 STAND_CHANCE = 0.15
-FREQ_RUN = 1.4                  # strides per second at 2 m/s (0.9 at 0.3 m/s)
+FREQ_RUN = 1.4                  # strides per second at 2 m/s (same clock as the walker up to 1 m/s)
 PUSH_CHANCE, PUSH_FORCE_MAX, PUSH_STEPS = 0.5, 350.0, 5     # N on the pelvis for 0.1 s
+PUSH_FIRST = 100                # steps before a test shove (a fixed push comes once)
 PUSH_GAP = (100, 250)           # steps between pushes
 TORQUE_OMEGA, MIN_TORQUE_SHARE = 30.0, 0.1
 MASS_RANGE, FRICTION_RANGE, GAIN_RANGE = (0.9, 1.1), (0.7, 1.3), (0.85, 1.15)
@@ -44,9 +45,16 @@ def sample_loco_command(rng, always_stand=False):
 
 
 def loco_freq(speed):
-    """Strides per second: 0.9 at 0.3 m/s or less, 1.4 at 2 m/s."""
-    t = float(np.clip((speed - 0.3) / (MAX_RUN - 0.3), 0.0, 1.0))
-    return wr.FREQ_SLOW + (FREQ_RUN - wr.FREQ_SLOW) * t
+    """Strides per second: the walker's clock up to 1 m/s (walk10 follows it), then 1.3 -> 1.4."""
+    if speed <= 1.0:
+        return wr.gait_freq(speed)
+    t = float(np.clip((speed - 1.0) / (MAX_RUN - 1.0), 0.0, 1.0))
+    return wr.FREQ_FAST + (FREQ_RUN - wr.FREQ_FAST) * t
+
+
+def gait_weight(speed):
+    """1 for walking, 0 for running, a ramp in between (the step pattern is a walking one)."""
+    return float(np.clip((RUN_FADE[1] - speed) / (RUN_FADE[1] - RUN_FADE[0]), 0.0, 1.0))
 
 
 class LocoEnv(WalkEnv):
@@ -68,6 +76,8 @@ class LocoEnv(WalkEnv):
         self._base_gain, self._base_bias = model.actuator_gainprm.copy(), model.actuator_biasprm.copy()
         self._base_force = model.actuator_forcerange.copy()
         self._base_floor_friction = float(model.geom_friction[self.floor][0])
+        self._soles = [*self.feet, *self.toes]
+        self._base_sole_friction = model.geom_friction[self._soles, 0].copy()
         self._robot_bodies = model.body_rootid == model.body_rootid[self.pelvis]
         self._dof = model.jnt_dofadr[model.actuator_trnid[:, 0]]
         self._pending = np.zeros(self.nu)
@@ -90,17 +100,24 @@ class LocoEnv(WalkEnv):
         return loco_freq(self._speed())
 
     def _gait_reward(self, on_ground):
-        return 0.0 if self._speed() > RUN_SPEED else wr.gait_reward(self.phase, on_ground)
+        return gait_weight(self._speed()) * wr.gait_reward(self.phase, on_ground)
 
     def _no_fly(self, on_ground):
-        return 0.0 if self._speed() > RUN_SPEED else wr.no_fly_penalty(on_ground)
+        return gait_weight(self._speed()) * wr.no_fly_penalty(on_ground)
 
     def _reference_reward(self):
         forward = self.command[0]
         if forward <= 0.3:
             return 0.0
-        return wr.reference_reward(self.data.qpos[7:7 + self.nu], self._names,
-                                   self.phase, float(np.clip(forward, 0.4, 1.5)))
+        return gait_weight(self._speed()) * wr.reference_reward(
+            self.data.qpos[7:7 + self.nu], self._names, self.phase,
+            float(np.clip(forward, 0.4, 1.5)))
+
+    def _speed_reward(self, vel, yaw_rate, command_xy, turn):
+        """Faster orders get a wider tolerance (else 1 m/s when told 2 gives no signal)."""
+        scale = max(1.0, self._speed())
+        return wr.speed_reward(np.asarray(vel) / scale, yaw_rate,
+                               np.asarray(command_xy) / scale, turn)
 
     # ---- Gymnasium API -----------------------------------------------------
     def reset(self, seed=None, options=None):
@@ -120,7 +137,11 @@ class LocoEnv(WalkEnv):
         self._pending = action
         self._limit_torque()
         self._apply_push()
-        return super().step(applied)
+        obs, reward, terminated, truncated, info = super().step(applied)
+        if self._delay:                      # show the newest action, the one he just chose
+            self.last_action = action
+            obs = self._observe(action)
+        return obs, reward, terminated, truncated, info
 
     # ---- physics changes ---------------------------------------------------
     def _randomise_physics(self, enabled):
@@ -134,6 +155,7 @@ class LocoEnv(WalkEnv):
         model.body_inertia[:] = self._base_inertia
         model.body_inertia[self._robot_bodies] *= mass
         model.geom_friction[self.floor, 0] = self._base_floor_friction * friction
+        model.geom_friction[self._soles, 0] = self._base_sole_friction * friction   # MuJoCo takes the larger
         model.actuator_gainprm[:, 0] = self._base_gain[:, 0] * gain
         model.actuator_biasprm[:, 1:3] = self._base_bias[:, 1:3] * gain
         self._delay = int(enabled and rng.random() < DELAY_CHANCE)
@@ -151,7 +173,7 @@ class LocoEnv(WalkEnv):
         self._push_fixed = options.get("push")
         self._pushes = bool(self._push_fixed or (randomize and self.np_random.random() < PUSH_CHANCE))
         self._push_left = 0
-        self._push_wait = 10 if self._push_fixed else int(self.np_random.integers(*PUSH_GAP))
+        self._push_wait = PUSH_FIRST if self._push_fixed else int(self.np_random.integers(*PUSH_GAP))
 
     def _apply_push(self):
         """A short horizontal shove on the pelvis now and then (always cleared first)."""
@@ -169,5 +191,6 @@ class LocoEnv(WalkEnv):
             angle = self.np_random.uniform(0.0, 2.0 * np.pi)
             self._push_vec = size * np.array([np.cos(angle), np.sin(angle)])
             self._push_left = PUSH_STEPS - 1
-            self._push_wait = int(self.np_random.integers(*PUSH_GAP))
+            self._push_wait = (10 ** 9 if self._push_fixed
+                               else int(self.np_random.integers(*PUSH_GAP)))   # a test shoves once
             force[:2] = self._push_vec

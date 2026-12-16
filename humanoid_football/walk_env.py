@@ -130,6 +130,9 @@ class WalkEnv(FootballEnv):
         """(forward m/s, sideways m/s, turn rad/s) the robot is told to do."""
         return self.command[0], 0.0, self.command[1]
 
+    def _speed_reward(self, vel, yaw_rate, command_xy, turn):
+        return wr.speed_reward(vel, yaw_rate, command_xy, turn)
+
     def _sample_command(self):
         return wr.sample_command(self.np_random, self._stand_episode)
 
@@ -156,7 +159,7 @@ class WalkEnv(FootballEnv):
         height, speed = self._foot_state()
         walking = any(v != 0.0 for v in (forward, sideways, turn))
         on_ground = self._feet_on_ground()
-        reward = (wr.speed_reward(vel, yaw_rate, (forward, sideways), turn)
+        reward = (self._speed_reward(vel, yaw_rate, (forward, sideways), turn)
                   + wr.upright_reward(self._upright())
                   + wr.pose_reward(self.data.qpos[7:7 + self.nu],
                                    self.default_pos, self._std[walking])

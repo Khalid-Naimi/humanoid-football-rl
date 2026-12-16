@@ -2,8 +2,8 @@
 
 The robot is dropped in a random lying pose and must stand (see
 `getup_rewards.is_standing`) and stay up for 2 s; that ends the episode as a
-success. Unlike the walker, one action unit moves a joint by 70% of its half
-range (getting up needs big moves); smoothness is paid for by the rewards.
+success. Unlike the walker, an action of +1 / -1 reaches the joint's upper /
+lower limit (getting up needs deep tucks); smoothness is paid for by the rewards.
 Half of the episodes get an upward help force on the pelvis that works only
 near upright (HoST's force curriculum, simplified), the other half get none.
 """
@@ -24,7 +24,6 @@ MODE_WEIGHTS = (0.25, 0.25, 0.15, 0.10, 0.05, 0.20)
 SQUAT_HIP, SQUAT_KNEE, SQUAT_PITCH, SQUAT_Z, SQUAT_NOISE = -1.6, 2.0, 0.5, 0.55, 0.05
 SQUAT_SETTLE_STEPS = 20          # short: the squat is a start, not a rest pose
 JOINT_NOISE = 0.25              # rad, random limb positions of the fallen pose
-ACTION_FRACTION, MAX_ACTION = 0.7, 1.2      # one action unit, share of the half range
 DROP_HEIGHT = {"back": 0.45, "front": 0.45, "side": 0.45, "random": 1.15}
 BODIES = ("head",)
 
@@ -68,13 +67,18 @@ class GetUpEnv(WalkEnv):
     def __init__(self, **kwargs):
         super().__init__(max_steps=EPISODE_STEPS, **kwargs)
         low, high = self.model.actuator_ctrlrange.T
-        half = (high - low) / 2
-        self._ctrl_scale = np.minimum(ACTION_FRACTION * half, MAX_ACTION)
         self._ctrl_offset = np.clip(self.default_pos, low, high)
+        self._reach_up, self._reach_down = high - self._ctrl_offset, self._ctrl_offset - low
         self._mass = float(self.model.body_subtreemass[self.pelvis])
         self._ready = True
         size = len(self._observe(np.zeros(self.nu)))
         self.observation_space = spaces.Box(-np.inf, np.inf, (size,), np.float64)
+
+    def _ctrl_target(self, action):
+        """+1 reaches the upper joint limit, -1 the lower one, 0 the default pose
+        (the old symmetric scale left knees and hips unable to tuck: Opus review)."""
+        return self._ctrl_offset + np.where(action > 0, action * self._reach_up,
+                                            action * self._reach_down)
 
     def _body(self, name):
         if self._bid is None:
