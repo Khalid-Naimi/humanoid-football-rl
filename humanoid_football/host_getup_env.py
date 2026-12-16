@@ -20,8 +20,11 @@ HOST_EPISODE_STEPS = 500        # 10 s: more time for the slow part
 HOST_MODES = ("back", "front", "side", "random", "squat")
 HOST_WEIGHTS = (0.30, 0.30, 0.15, 0.10, 0.15)
 LYING_MODES = ("back", "front", "side", "random")
-FULL_PULL = 1.0                 # share of body weight at the start
+FULL_PULL = 0.5                 # share of body weight at the start (1.0 let him just dangle from it)
 HOST_REF_CHANCE = 0.4           # share of tries that start from a human pose (with clips)
+HOST_MIMIC_SCALE = 4.0          # copying the human counts four times as much
+STOP_JOINTS, STOP_HEIGHT, STOP_TILT = 0.6, 0.40, 1.5     # off the clip: mean sq rad, m, tilt error
+STOP_GRACE_STEPS = 20           # a short while to settle before the check starts
 
 
 class HostPull:
@@ -55,6 +58,19 @@ class HostTrackGetUpEnv(HostPull, GetUpTrackEnv):
     """The same, plus the human clips as the base: five reward groups (the fifth copies the human)."""
 
     mimic_group = True
+    mimic_scale = HOST_MIMIC_SCALE
+
+    def _off_clip(self):
+        """Too far from the human pose of this moment to count as following the clip."""
+        joints, height, tilt = self._clip_errors(self._pelvis_rot())
+        return bool(joints > STOP_JOINTS or abs(height) > STOP_HEIGHT or tilt > STOP_TILT)
+
+    def _score(self, action):
+        """End the try when he leaves the clip (a failure, so sitting still is no longer safe)."""
+        reward, terminated, info = super()._score(action)
+        off = self._ref is not None and self.steps >= STOP_GRACE_STEPS and self._off_clip()
+        info["stopped_off_clip"] = off
+        return reward, bool(terminated or off), info
 
     def _pick_mode(self):
         if self._refs and self.np_random.random() < HOST_REF_CHANCE:

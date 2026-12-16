@@ -16,6 +16,8 @@ from humanoid_football import motion_retarget as mr
 from humanoid_football.getup_env import GetUpEnv
 
 JOINTS = 34
+PHASE_SHARE = 0.6           # a lying start may join the clip in its first 60%
+PHASE_CHOICES = 5           # pick at random among the best-fitting few (variety)
 TARGET_DIMS = 6 + JOINTS    # has-clip, phase, pelvis height, down vector (3), joint angles
 LOOKAHEAD = 3               # steps (60 ms) ahead of where the human is now
 MIMIC_SCALE = 2.0
@@ -29,6 +31,8 @@ class GetUpTrackEnv(GetUpEnv):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         assert self.nu == JOINTS, "target block is sized for 34 motors"
+        for motion in self._refs:        # which way is down, per clip frame (for matching starts)
+            motion["down"] = np.array([self._ref_down(quat) for quat in motion["pelvis_quat"]])
 
     def _target_block(self):
         """[has clip, phase 0..1, pelvis height, down vector (3), joint angles (34)]."""
@@ -46,8 +50,25 @@ class GetUpTrackEnv(GetUpEnv):
         return np.concatenate([super()._observe(last_action), self._target_block()])
 
     def _drop_fallen(self, mode):
-        """Fall as usual, then take a clip of the kind he ended up lying in."""
+        """Fall as usual, then join a clip of the kind he ended up lying in, at the frame
+        that looks most like how he lies now (the human may already be on the floor)."""
         super()._drop_fallen(mode)
         same_kind = [m for m in self._refs if m["kind"] == mr.lying_kind(self._pelvis_rot())]
         if same_kind:
-            self._ref = (same_kind[int(self.np_random.integers(len(same_kind)))], 0)
+            self._ref = self._best_phase(same_kind)
+
+    def _best_phase(self, motions):
+        """(clip, frame) whose pose is closest to the current one (joints, height, tilt)."""
+        down = self._pelvis_rot().T @ np.array([0.0, 0.0, -1.0])
+        pose, height = self.data.qpos[7:7 + self.nu], float(self.data.xpos[self.pelvis][2])
+        scored = []
+        for motion in motions:
+            last = max(1, int(PHASE_SHARE * len(motion["q"])))
+            joints = np.mean((motion["q"][:last] - pose) ** 2, axis=1)
+            tilt = np.sum((motion["down"][:last] - down) ** 2, axis=1)
+            gap = (motion["pelvis_pos"][:last, 2] - height) ** 2
+            cost = joints / 0.6 + gap / 0.4 ** 2 + tilt / 1.5
+            scored += [(c, motion, i) for i, c in enumerate(cost)]
+        scored.sort(key=lambda item: item[0])
+        _, motion, index = scored[int(self.np_random.integers(min(PHASE_CHOICES, len(scored))))]
+        return motion, index

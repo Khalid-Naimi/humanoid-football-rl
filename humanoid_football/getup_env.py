@@ -192,14 +192,17 @@ class GetUpEnv(WalkEnv):
         mujoco.mju_quat2Mat(mat, quat)
         return mat.reshape(3, 3).T @ np.array([0.0, 0.0, -1.0])
 
-    def _mimic(self, rot):
-        """Reward for being where the human was at this moment of the get-up."""
+    def _clip_errors(self, rot):
+        """(joint error mean-square rad, height error m, tilt error) against the human pose now."""
         goal = self._ref_frame()
         down_goal = self._ref_down(goal["quat"])
         joint_err = float(np.mean((self.data.qpos[7:7 + self.nu] - goal["q"]) ** 2))
         down_err = float(np.sum((rot.T @ np.array([0.0, 0.0, -1.0]) - down_goal) ** 2))
-        height_err = float(self.data.xpos[self.pelvis][2] - goal["z"])
-        return self.mimic_scale * gr.mimic_reward(joint_err, height_err, down_err)
+        return joint_err, float(self.data.xpos[self.pelvis][2] - goal["z"]), down_err
+
+    def _mimic(self, rot):
+        """Reward for being where the human was at this moment of the get-up."""
+        return self.mimic_scale * gr.mimic_reward(*self._clip_errors(rot))
 
     def _start_squatting(self):
         """Deep squat leaning forward, held for a moment: a get-up already half done."""

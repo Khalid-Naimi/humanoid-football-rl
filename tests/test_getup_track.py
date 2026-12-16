@@ -28,7 +28,7 @@ def test_lying_starts_get_a_clip_of_the_same_kind(ref_file, mode):  # noqa: F811
     for seed in range(4):
         env.reset(seed=seed, options={"mode": mode, "assist": 0.0})
         motion, index = env._ref
-        assert motion["kind"] == mode and index == 0
+        assert motion["kind"] == mode and 0 <= index < len(motion["q"])
 
 
 def test_tumbled_start_uses_the_clip_of_the_way_he_really_lies(ref_file):  # noqa: F811
@@ -124,3 +124,13 @@ def test_train_script_picks_the_host_recipe_with_the_host_flag():
     args = argparse.Namespace(kick=False, getup=True, loco=False, walk=False, stage=0,
                               track=False, host=True)
     assert train.pick_stage(args)[0] is HostGetUpEnv
+
+
+def test_a_lying_start_joins_the_clip_where_the_human_looks_like_him(ref_file):  # noqa: F811
+    env = GetUpTrackEnv(ref_path=ref_file)
+    env.reset(seed=0, options={"mode": "back", "assist": 0.0})
+    motion, index = env._ref
+    height = float(env.data.xpos[env.pelvis][2])
+    worst = np.abs(motion["pelvis_pos"][:, 2] - height).max()
+    assert abs(motion["pelvis_pos"][index, 2] - height) <= worst * 0.5     # a low frame, not the end
+    assert index < 0.6 * len(motion["q"])
