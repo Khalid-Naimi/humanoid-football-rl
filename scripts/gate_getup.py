@@ -20,6 +20,7 @@ from stable_baselines3.common.vec_env import DummyVecEnv, VecNormalize
 
 from humanoid_football.gate_util import exit_2_on_error
 from humanoid_football.getup_env import GetUpEnv
+from humanoid_football.getup_track_env import GetUpTrackEnv
 
 TRIES_PER_MODE = 25
 GATE_MODES = ("back", "front", "side", "random")
@@ -68,8 +69,11 @@ def write_gate(folder, ok, metrics):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--run", required=True)
-    folder = Path(parser.parse_args().run)
-    venv = VecNormalize.load(folder / "vecnorm.pkl", DummyVecEnv([GetUpEnv]))
+    parser.add_argument("--track", action="store_true", help="the run follows human clips")
+    args = parser.parse_args()
+    folder = Path(args.run)
+    env_cls = GetUpTrackEnv if args.track else GetUpEnv
+    venv = VecNormalize.load(folder / "vecnorm.pkl", DummyVecEnv([env_cls]))
     venv.training, venv.norm_reward = False, False
     model, env = PPO.load(folder / "model", device="cpu"), venv.venv.envs[0]
     tries = [m for m in GATE_MODES for _ in range(TRIES_PER_MODE)]

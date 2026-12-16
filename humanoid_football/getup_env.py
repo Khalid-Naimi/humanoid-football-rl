@@ -72,6 +72,7 @@ class GetUpEnv(WalkEnv):
     _bid = None
     first_stand_step = None     # step at which he first stood for 0.2 s (None until then)
     _ref = None                 # (motion, start frame) when this episode starts from a human pose
+    mimic_scale = 1.0           # how much the copy-the-human reward counts
 
     def __init__(self, ref_path=REF_PATH, **kwargs):
         super().__init__(max_steps=EPISODE_STEPS, **kwargs)
@@ -166,16 +167,21 @@ class GetUpEnv(WalkEnv):
         i = min(start + self.steps, len(motion["q"]) - 1)
         return {"q": motion["q"][i], "z": motion["pelvis_pos"][i][2], "quat": motion["pelvis_quat"][i]}
 
+    @staticmethod
+    def _ref_down(quat):
+        """Which way is down, seen from a pelvis with this orientation."""
+        mat = np.zeros(9)
+        mujoco.mju_quat2Mat(mat, quat)
+        return mat.reshape(3, 3).T @ np.array([0.0, 0.0, -1.0])
+
     def _mimic(self, rot):
         """Reward for being where the human was at this moment of the get-up."""
         goal = self._ref_frame()
-        mat = np.zeros(9)
-        mujoco.mju_quat2Mat(mat, goal["quat"])
-        down_goal = mat.reshape(3, 3).T @ np.array([0.0, 0.0, -1.0])
+        down_goal = self._ref_down(goal["quat"])
         joint_err = float(np.mean((self.data.qpos[7:7 + self.nu] - goal["q"]) ** 2))
         down_err = float(np.sum((rot.T @ np.array([0.0, 0.0, -1.0]) - down_goal) ** 2))
         height_err = float(self.data.xpos[self.pelvis][2] - goal["z"])
-        return gr.mimic_reward(joint_err, height_err, down_err)
+        return self.mimic_scale * gr.mimic_reward(joint_err, height_err, down_err)
 
     def _start_squatting(self):
         """Deep squat leaning forward, held for a moment: a get-up already half done."""

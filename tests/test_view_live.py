@@ -96,3 +96,9 @@ def test_viewer_is_stale_when_stage_training_process_or_code_changed():
 
 def test_a_pause_between_trainings_does_not_make_the_viewer_stale():
     assert not vl.is_stale(("getup2", 4242, 100.0), ("getup2", None, 100.0))
+
+
+def test_viewer_command_passes_the_track_flag_for_clip_following_getup():
+    stage = {"name": "getup3", "steps": 60, "train_args": ["--getup", "--track"]}
+    command = vl.viewer_command(stage, {}, "py")
+    assert command[2:4] == ["--getup", "--track"] and "runs/getup3" in command
