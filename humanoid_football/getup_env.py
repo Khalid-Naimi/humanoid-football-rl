@@ -7,14 +7,18 @@ lower limit (getting up needs deep tucks); smoothness is paid for by the rewards
 Half of the episodes get an upward help force on the pelvis that works only
 near upright (HoST's force curriculum, simplified), the other half get none.
 """
+from pathlib import Path
+
 import mujoco
 import numpy as np
 from gymnasium import spaces
 
 from humanoid_football import getup_rewards as gr
+from humanoid_football import motion_retarget as mr
 from humanoid_football.walk_env import FAR_AWAY, WalkEnv
 from humanoid_football.walk_pose import kind
 
+REF_PATH = Path(__file__).resolve().parent.parent / "assets" / "getup_ref.npz"   # git-ignored (LAFAN1 licence)
 EPISODE_STEPS = 400             # 8 s at 50 Hz
 HOLD_STEPS = 100                # 2 s standing = success
 SETTLE_STEPS = 60               # 1.2 s of falling and settling before the episode
@@ -63,9 +67,11 @@ class GetUpEnv(WalkEnv):
     held = 0                    # steps in a row spent standing
     _ready = False              # True once WalkEnv has built feet/floor ids
     _bid = None
+    _ref = None                 # (motion, start frame) when this episode starts from a human pose
 
-    def __init__(self, **kwargs):
+    def __init__(self, ref_path=REF_PATH, **kwargs):
         super().__init__(max_steps=EPISODE_STEPS, **kwargs)
+        self._refs = mr.load_motions(ref_path) if ref_path and Path(ref_path).exists() else []
         low, high = self.model.actuator_ctrlrange.T
         self._ctrl_offset = np.clip(self.default_pos, low, high)
         self._reach_up, self._reach_down = high - self._ctrl_offset, self._ctrl_offset - low
@@ -104,10 +110,13 @@ class GetUpEnv(WalkEnv):
         super(WalkEnv, self).reset(seed=seed)
         options = options or {}
         self.put_ball([*FAR_AWAY, 0.11])
-        mode = options.get("mode") or str(self.np_random.choice(MODES, p=MODE_WEIGHTS))
+        mode = options.get("mode") or self._pick_mode()
         self.assist = (float(options["assist"]) if "assist" in options
                        else gr.sample_assist(self.np_random))
-        if mode == "stand":
+        self._ref = None
+        if mode == "ref":
+            self._start_from_reference()
+        elif mode == "stand":
             self._start_in_default_pose()
         elif mode == "squat":
             self._start_squatting()
@@ -116,6 +125,44 @@ class GetUpEnv(WalkEnv):
         self.steps, self.held = 0, 0
         self.last_action = np.zeros(self.nu)
         return self._observe(self.last_action), {"mode": mode}
+
+    def _pick_mode(self):
+        """Random start kind: a real human get-up pose part of the time, else the usual mix."""
+        if self._refs and self.np_random.random() < gr.REF_START_CHANCE:
+            return "ref"
+        return str(self.np_random.choice(MODES, p=MODE_WEIGHTS))
+
+    def _start_from_reference(self):
+        """Reference state initialisation: any pose along a real human get-up."""
+        rng, data = self.np_random, self.data
+        motion = self._refs[int(rng.integers(len(self._refs)))]
+        index = int(rng.integers(0, max(1, int(0.9 * len(motion["q"])))))
+        self._ref = (motion, index)
+        yaw = axis_angle_quat([0, 0, 1], rng.uniform(-np.pi, np.pi))
+        data.qpos[:2] = 0.0
+        data.qpos[2] = motion["pelvis_pos"][index][2] + 0.01
+        data.qpos[3:7] = multiply(yaw, motion["pelvis_quat"][index])
+        data.qpos[7:7 + self.nu] = np.clip(motion["q"][index], self._ctrl_low, self._ctrl_high)
+        data.qvel[:] = 0.0
+        data.ctrl[:] = data.qpos[7:7 + self.nu]
+        mujoco.mj_forward(self.model, data)
+
+    def _ref_frame(self):
+        """The human pose this step should be at (the last one once the clip is over)."""
+        motion, start = self._ref
+        i = min(start + self.steps, len(motion["q"]) - 1)
+        return {"q": motion["q"][i], "z": motion["pelvis_pos"][i][2], "quat": motion["pelvis_quat"][i]}
+
+    def _mimic(self, rot):
+        """Reward for being where the human was at this moment of the get-up."""
+        goal = self._ref_frame()
+        mat = np.zeros(9)
+        mujoco.mju_quat2Mat(mat, goal["quat"])
+        down_goal = mat.reshape(3, 3).T @ np.array([0.0, 0.0, -1.0])
+        joint_err = float(np.mean((self.data.qpos[7:7 + self.nu] - goal["q"]) ** 2))
+        down_err = float(np.sum((rot.T @ np.array([0.0, 0.0, -1.0]) - down_goal) ** 2))
+        height_err = float(self.data.xpos[self.pelvis][2] - goal["z"])
+        return gr.mimic_reward(joint_err, height_err, down_err)
 
     def _start_squatting(self):
         """Deep squat leaning forward, held for a moment: a get-up already half done."""
@@ -182,4 +229,7 @@ class GetUpEnv(WalkEnv):
         info = {"fell": False, "standing": standing, "held": self.held,
                 "success": self.held >= HOLD_STEPS, "pelvis_z": float(pelvis_z),
                 "head_z": float(head_z), "upright": upright}
+        if self._ref is not None:
+            info["mimic"] = self._mimic(rot)
+            reward += info["mimic"]
         return reward, False, info

@@ -26,6 +26,9 @@ EFFORT_WEIGHT = 0.002
 ASSIST_CHANCE, MAX_ASSIST = 0.5, 0.6       # share of body weight (HoST ~0.6 at the start)
 ASSIST_MIN_UPRIGHT, ASSIST_MIN_Z, ASSIST_MAX_Z = 0.85, 0.35, 0.78   # below MIN_PELVIS: help never counts as standing
 GRAVITY = 9.81
+REF_START_CHANCE = 0.6          # share of episodes that start from a real human get-up pose
+MIMIC_WEIGHT = 2.0              # reward for copying that human motion
+MIMIC_JOINT_STD, MIMIC_HEIGHT_STD, MIMIC_DOWN_STD = 0.5, 0.15, 0.5
 
 
 def is_standing(pelvis_z, head_z, upright):
@@ -78,3 +81,10 @@ def sample_assist(rng):
     if rng.random() < ASSIST_CHANCE:
         return 0.0
     return float(rng.uniform(0.1, MAX_ASSIST))
+
+
+def mimic_reward(joint_err_sq, height_err, down_err_sq):
+    """Copy the human get-up: joint angles (mean squared rad), pelvis height (m), torso tilt."""
+    return MIMIC_WEIGHT * (0.6 * track(joint_err_sq, MIMIC_JOINT_STD ** 2)
+                           + 0.2 * track(height_err ** 2, MIMIC_HEIGHT_STD ** 2)
+                           + 0.2 * track(down_err_sq, MIMIC_DOWN_STD ** 2))
