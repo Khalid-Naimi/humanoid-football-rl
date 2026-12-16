@@ -201,3 +201,10 @@ Goal: defender learns to read the dribbler's body and stop feints; dribbler lear
 - Feint reward: outcome only (beat the defender with the ball); at most a small fading bonus for defender wrong-way speed that pays only if the attacker then gets past.
 - Feint clips: procedural first (pelvis shift 10-15 cm plus shoulder drop then cut, speed change, shield), reusing kick_retarget tooling and the gait clock; step-over later. LAFAN1 has no feints. Free soccer mocap candidate: Anderson Rohr free soccer pack (Gumroad, dribbles and defending; licence not yet read, ask Khalid before downloading). Soccer-X needs a licence form by email.
 - Papers: OP3 soccer (arXiv 2304.13653), Feint Behaviors and Strategies (arXiv 2403.07932), RoboStriker (2601.22517), SMPLOlympics (2407.00187), Won et al. 2021 two-player sports.
+
+## Built Dec 16 night (queued in chain/stages.json: kick1, getup1, loco1, walk11)
+- getup1: `GetUpEnv` (back/front/side/tumbled/stand/squat starts, action +-1 = joint limits, HoST-style rewards, help force on the pelvis only below 0.78 m). Smoke test: from a squat the policy stands after 600k steps; from lying it does not yet (needs the long run). Gate: 100 tries, pass 90% (back and front 80%).
+- loco1: `LocoEnv` starts from walk10 weights (`--init`, sideways-order stats reset). Run to 2 m/s, back-pedal, side-step, turn, pushes, random mass/friction/motor strength, torque-speed limit, 1-step delay. walk10 baseline in the gate: passes stand, 0.5, 1.0, pushes; fails 1.5, 2.0, back, side, turn (what loco1 must learn).
+- Opus review fixes applied (clock, action reach, foot friction, assist height, delay obs, one test shove, wider speed tolerance). Not fixed (chain already running with old code): gate error handling and gate timeout in chain.py, progress from log after a crash before first save.
+- CI file is `ci/github-actions-tests.yml`; move it to `.github/workflows/tests.yml` once the GitHub token has the `workflow` scope (`gh auth refresh -s workflow`). Local live test window: `scripts/watch_tests.sh`.
+- Not built yet: `rules.py` referee, chain dependency graph, BVH reader for LAFAN1.
