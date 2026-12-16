@@ -37,9 +37,9 @@ def test_low_overall_success_fails():
 
 def test_time_to_stand_is_reported_for_successes_only():
     results = _results(10, 10, 10, 10)
-    results[0]["steps"] = 400
+    results[0]["steps"] = 240
     _, metrics = gate.judge(results)
-    assert metrics["mean_steps_to_stand"] == (39 * 200 + 400) / 40
+    assert metrics["mean_steps_to_stand"] == (39 * 200 + 240) / 40
 
 
 def test_write_gate_file_has_pass_score_and_metrics(tmp_path):
@@ -61,3 +61,14 @@ def test_a_lazy_robot_never_gets_up():
     env = venv.venv.envs[0]
     result = gate.run_try(venv, _Lazy(), env, "back")
     assert result == {"mode": "back", "success": False, "steps": env.max_steps}
+
+
+def test_a_slow_get_up_does_not_count_for_a_game():
+    results = _results(10, 10, 10, 10)
+    for r in results:
+        r["steps"] = gate.MAX_GET_UP_STEPS + 1          # up, but later than 3 s + 2 s hold
+    ok, metrics = gate.judge(results)
+    assert not ok and metrics["success"] == 0.0
+    for r in results:
+        r["steps"] = gate.MAX_GET_UP_STEPS
+    assert gate.judge(results)[0]

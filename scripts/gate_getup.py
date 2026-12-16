@@ -2,11 +2,12 @@
 
   python scripts/gate_getup.py --run runs/getup1
 
-100 tries (25 each: lying on the back, on the front, on the side, tumbled),
-no help force. A try succeeds when the robot is standing (pelvis >= 0.82 m,
-head >= 1.35 m, torso within 26 degrees of vertical) for 2 s in a row within
-the 8 s episode, i.e. standing by 6 s. Pass needs: 90% of all tries, and at
-least 80% on the back and on the front separately.
+100 tries (25 each: lying on the back, on the front, on the side, tumbled), no
+help force. A try succeeds when the robot is standing (pelvis >= 0.82 m, head
+>= 1.35 m, torso within 26 degrees of vertical) for 2 s in a row and is done
+within 250 steps (5 s: up within 3 s, then held 2 s): a game does not wait.
+Pass needs 90% of all tries, and at least 80% on the back and on the front
+separately.
 """
 import argparse
 import json
@@ -23,6 +24,7 @@ from humanoid_football.getup_env import GetUpEnv
 TRIES_PER_MODE = 25
 GATE_MODES = ("back", "front", "side", "random")
 MIN_SUCCESS, MIN_BACK_FRONT = 0.90, 0.80
+MAX_GET_UP_STEPS = 250          # standing within 3 s, then held 2 s (a game does not wait)
 
 
 def run_try(venv, model, env, mode):
@@ -43,10 +45,11 @@ def run_try(venv, model, env, mode):
 
 def judge(results):
     """(passed, metrics) from a list of try results."""
-    by_mode = {m: float(np.mean([r["success"] for r in results if r["mode"] == m]))
+    won_try = lambda r: bool(r["success"] and r["steps"] <= MAX_GET_UP_STEPS)
+    by_mode = {m: float(np.mean([won_try(r) for r in results if r["mode"] == m]))
                for m in GATE_MODES if any(r["mode"] == m for r in results)}
-    won = [r["steps"] for r in results if r["success"]]
-    success = float(np.mean([r["success"] for r in results]))
+    won = [r["steps"] for r in results if won_try(r)]
+    success = float(np.mean([won_try(r) for r in results]))
     ok = (success >= MIN_SUCCESS
           and by_mode.get("back", 0.0) >= MIN_BACK_FRONT
           and by_mode.get("front", 0.0) >= MIN_BACK_FRONT)

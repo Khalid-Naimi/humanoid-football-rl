@@ -141,6 +141,42 @@ def test_squat_is_in_the_random_mix():
 def test_full_actions_reach_the_joint_limits_and_zero_is_the_default_pose():
     env = GetUpEnv()
     low, high = env._ctrl_low, env._ctrl_high
+    body = np.array([not n.startswith("neck") for n in env._names])      # the neck is capped
     up, down = env._ctrl_target(np.ones(env.nu)), env._ctrl_target(-np.ones(env.nu))
-    assert np.allclose(np.clip(up, low, high), high) and np.allclose(np.clip(down, low, high), low)
+    assert np.allclose(np.clip(up, low, high)[body], high[body])
+    assert np.allclose(np.clip(down, low, high)[body], low[body])
     assert np.allclose(env._ctrl_target(np.zeros(env.nu)), np.clip(env.default_pos, low, high))
+
+
+def test_neck_moves_only_a_little_even_with_full_actions():
+    from humanoid_football.getup_env import NECK_REACH
+    env = GetUpEnv(ref_path=None)
+    neck = [i for i, n in enumerate(env._names) if n.startswith("neck")]
+    assert len(neck) == 3
+    for sign in (1.0, -1.0):
+        target = env._ctrl_target(np.full(env.nu, sign))
+        assert np.all(np.abs(target[neck] - env._ctrl_offset[neck]) <= NECK_REACH + 1e-9)
+
+
+def test_getting_up_sooner_pays_more_and_waiting_costs():
+    assert gr.stand_bonus(20) > gr.stand_bonus(200) > gr.stand_bonus(399) >= 0.0
+    assert gr.stand_bonus(400) == 0.0
+    assert gr.TIME_COST > 0.0
+
+
+def test_bonus_is_paid_once_when_first_standing_and_time_cost_stops_then():
+    env = GetUpEnv(ref_path=None)
+    env.reset(seed=0, options={"mode": "stand", "assist": 0.0})
+    paid = []
+    for _ in range(30):
+        _, reward, _, _, info = env.step(np.zeros(env.nu))
+        paid.append(reward)
+    assert env.first_stand_step is not None and env.first_stand_step <= 12
+    assert max(paid) > min(paid) + 0.5 * gr.stand_bonus(env.first_stand_step)    # one big payment
+
+
+def test_lying_robot_pays_the_time_cost_every_step():
+    env = GetUpEnv(ref_path=None)
+    env.reset(seed=0, options={"mode": "back", "assist": 0.0})
+    _, _, _, _, info = env.step(np.zeros(env.nu))
+    assert env.first_stand_step is None and info["time_cost"] == gr.TIME_COST

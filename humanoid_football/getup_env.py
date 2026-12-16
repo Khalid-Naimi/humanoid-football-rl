@@ -20,6 +20,7 @@ from humanoid_football.walk_pose import kind
 
 REF_PATH = Path(__file__).resolve().parent.parent / "assets" / "getup_ref.npz"   # git-ignored (LAFAN1 licence)
 EPISODE_STEPS = 400             # 8 s at 50 Hz
+FIRST_STAND_HOLD = 10           # 0.2 s on his feet counts as 'up' for the speed bonus
 HOLD_STEPS = 100                # 2 s standing = success
 SETTLE_STEPS = 60               # 1.2 s of falling and settling before the episode
 MODES = ("back", "front", "side", "random", "stand", "squat")
@@ -29,6 +30,7 @@ SQUAT_HIP, SQUAT_KNEE, SQUAT_PITCH, SQUAT_Z, SQUAT_NOISE = -1.6, 2.0, 0.5, 0.55,
 SQUAT_SETTLE_STEPS = 20          # short: the squat is a start, not a rest pose
 JOINT_NOISE = 0.25              # rad, random limb positions of the fallen pose
 DROP_HEIGHT = {"back": 0.45, "front": 0.45, "side": 0.45, "random": 1.15}
+NECK_REACH = 0.3                # rad: the head may only nod a little (full range looked demonic)
 BODIES = ("head",)
 
 
@@ -67,6 +69,7 @@ class GetUpEnv(WalkEnv):
     held = 0                    # steps in a row spent standing
     _ready = False              # True once WalkEnv has built feet/floor ids
     _bid = None
+    first_stand_step = None     # step at which he first stood for 0.2 s (None until then)
     _ref = None                 # (motion, start frame) when this episode starts from a human pose
 
     def __init__(self, ref_path=REF_PATH, **kwargs):
@@ -75,6 +78,9 @@ class GetUpEnv(WalkEnv):
         low, high = self.model.actuator_ctrlrange.T
         self._ctrl_offset = np.clip(self.default_pos, low, high)
         self._reach_up, self._reach_down = high - self._ctrl_offset, self._ctrl_offset - low
+        neck = np.array([kind(n).startswith("neck") for n in self._names])
+        self._reach_up[neck] = np.minimum(self._reach_up[neck], NECK_REACH)     # no head whipping
+        self._reach_down[neck] = np.minimum(self._reach_down[neck], NECK_REACH)
         self._mass = float(self.model.body_subtreemass[self.pelvis])
         self._ready = True
         size = len(self._observe(np.zeros(self.nu)))
@@ -123,6 +129,7 @@ class GetUpEnv(WalkEnv):
         else:
             self._drop_fallen(mode)
         self.steps, self.held = 0, 0
+        self.first_stand_step = None
         self.last_action = np.zeros(self.nu)
         return self._observe(self.last_action), {"mode": mode}
 
@@ -229,7 +236,19 @@ class GetUpEnv(WalkEnv):
         info = {"fell": False, "standing": standing, "held": self.held,
                 "success": self.held >= HOLD_STEPS, "pelvis_z": float(pelvis_z),
                 "head_z": float(head_z), "upright": upright}
+        bonus, cost = self._speed_terms()
+        reward += bonus - cost
+        info["time_cost"] = cost
         if self._ref is not None:
             info["mimic"] = self._mimic(rot)
             reward += info["mimic"]
         return reward, False, info
+
+    def _speed_terms(self):
+        """(bonus, cost): a time cost each step until up, one bonus the first time he stands."""
+        if self.first_stand_step is not None:
+            return 0.0, 0.0
+        if self.held >= FIRST_STAND_HOLD:
+            self.first_stand_step = self.steps
+            return gr.stand_bonus(self.steps), 0.0
+        return 0.0, gr.TIME_COST

@@ -70,3 +70,10 @@ def test_assist_level_is_zero_for_half_of_the_episodes():
     zeros = sum(level == 0.0 for level in levels) / len(levels)
     assert 0.4 < zeros < 0.6
     assert max(levels) <= gr.MAX_ASSIST and min(levels) >= 0.0
+
+
+def test_narrow_height_term_separates_sitting_from_standing_clearly():
+    sitting = gr.height_reward(0.30, 0.74)
+    almost = gr.height_reward(0.80, 1.35)
+    assert gr.height_reward(gr.STAND_PELVIS, gr.STAND_HEAD) - almost < almost - sitting
+    assert almost > 2 * sitting

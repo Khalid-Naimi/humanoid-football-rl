@@ -16,6 +16,8 @@ from humanoid_football.walk_rewards import track
 STAND_PELVIS, STAND_HEAD = 0.93, 1.50      # standing heights of this robot (m)
 MIN_PELVIS, MIN_HEAD, MIN_UPRIGHT = 0.82, 1.35, 0.90
 HEIGHT_WEIGHT, HEIGHT_STD_PELVIS, HEIGHT_STD_HEAD = 3.0, 0.45, 0.55   # wide: hints even when lying
+NARROW_STD_PELVIS, NARROW_STD_HEAD = 0.20, 0.25    # narrow: sitting is clearly worse than standing
+TIME_COST, STAND_BONUS, EPISODE_STEPS = 0.5, 100.0, 400   # speed: a game is lost if getting up is slow
 UPRIGHT_WEIGHT, UPRIGHT_STD_ANGLE = 3.0, 1.0       # tilt in rad
 POST_WEIGHT = 2.0
 POST_SPIN_STD, POST_SPEED_STD, POST_POSE_STD = 0.5, 0.4, 0.5
@@ -41,8 +43,11 @@ def height_reward(pelvis_z, head_z):
     """HoST task reward: head and pelvis as high as when standing."""
     pelvis_gap = max(0.0, STAND_PELVIS - pelvis_z)
     head_gap = max(0.0, STAND_HEAD - head_z)
-    return HEIGHT_WEIGHT * (0.5 * track(pelvis_gap ** 2, HEIGHT_STD_PELVIS ** 2)
-                            + 0.5 * track(head_gap ** 2, HEIGHT_STD_HEAD ** 2))
+    wide = (track(pelvis_gap ** 2, HEIGHT_STD_PELVIS ** 2)
+            + track(head_gap ** 2, HEIGHT_STD_HEAD ** 2)) / 2
+    narrow = (track(pelvis_gap ** 2, NARROW_STD_PELVIS ** 2)
+              + track(head_gap ** 2, NARROW_STD_HEAD ** 2)) / 2
+    return HEIGHT_WEIGHT * (0.5 * wide + 0.5 * narrow)
 
 
 def upright_reward(upright):
@@ -88,3 +93,8 @@ def mimic_reward(joint_err_sq, height_err, down_err_sq):
     return MIMIC_WEIGHT * (0.6 * track(joint_err_sq, MIMIC_JOINT_STD ** 2)
                            + 0.2 * track(height_err ** 2, MIMIC_HEIGHT_STD ** 2)
                            + 0.2 * track(down_err_sq, MIMIC_DOWN_STD ** 2))
+
+
+def stand_bonus(step):
+    """One-off payment when the robot is first up: the sooner, the more (0 at the end)."""
+    return STAND_BONUS * max(0.0, 1.0 - step / EPISODE_STEPS)
