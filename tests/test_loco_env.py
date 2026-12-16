@@ -206,3 +206,46 @@ def test_observation_shows_the_newest_action_even_with_delay():
     action = np.full(e.nu, 0.25)
     obs, *_ = e.step(action)
     assert np.allclose(obs[-e.nu:], action)
+
+
+@pytest.fixture
+def gait_file(tmp_path):
+    from humanoid_football import gait_lib as gl
+    speeds, periods = np.array([0.6, 1.0, 2.0]), np.array([1.1, 0.9, 0.7])
+    q = np.zeros((3, gl.PHASE_STEPS, 34))
+    gl.save(tmp_path / "gait.npz", speeds, periods, q)
+    return tmp_path / "gait.npz"
+
+
+def test_forward_orders_follow_a_human_stride_when_a_library_exists(gait_file):
+    e = LocoEnv(gait_path=gait_file)
+    e.reset(seed=0, options={"command": (1.0, 0.0, 0.0)})
+    e._cycle = e._gait.pick(1.0, e.np_random)
+    assert e._cycle["speed"] == pytest.approx(1.0)
+    e.phase = 0.3
+    near = e._reference_reward()
+    e.data.qpos[7:7 + e.nu] += 1.0
+    assert 0.0 < e._reference_reward() < near <= 3.0 + 1e-9
+
+
+def test_no_human_stride_for_standing_back_or_side_orders(gait_file):
+    e = LocoEnv(gait_path=gait_file)
+    for _ in range(60):
+        e.reset(seed=_)
+        if e.command[0] <= 0.3:
+            assert e._cycle is None
+        else:
+            assert e._cycle is not None
+
+
+def test_runs_without_a_gait_library():
+    e = LocoEnv(gait_path=None)
+    e.reset(seed=0, options={"command": (1.0, 0.0, 0.0)})
+    assert e._cycle is None and e._reference_reward() >= 0.0
+    e.step(np.zeros(e.nu))
+
+
+def test_ordered_command_picks_the_matching_human_stride(gait_file):
+    e = LocoEnv(gait_path=gait_file)
+    e.reset(seed=0, options={"command": (2.0, 0.0, 0.0)})
+    assert e._cycle["speed"] == pytest.approx(2.0)

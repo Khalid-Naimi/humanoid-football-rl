@@ -8,12 +8,16 @@ limit (torque falls linearly to 10% at 30 rad/s, a typical servo no-load speed;
 guess) and a random one-step (20 ms) action delay. `randomize=False` gives the
 clean robot for the pass/fail check.
 """
+from pathlib import Path
+
 import numpy as np
 
+from humanoid_football import gait_lib as gl
 from humanoid_football import walk_rewards as wr
 from humanoid_football.walk_env import WalkEnv
 
 MAX_RUN, MAX_BACK, MAX_SIDE, MAX_TURN = 2.0, 0.6, 0.5, 1.0     # m/s, m/s, m/s, rad/s
+LIFT_OFF_PHASE = 0.05           # the human stride starts at left lift-off; our clock's left swing starts here
 RUN_FADE = (1.2, 1.6)           # m/s: walking-gait terms fade out here (running has flight)
 STAND_CHANCE = 0.15
 FREQ_RUN = 1.4                  # strides per second at 2 m/s (same clock as the walker up to 1 m/s)
@@ -68,8 +72,10 @@ class LocoEnv(WalkEnv):
     _push_vec = np.zeros(2)
     _torque_scale = 1.0
 
-    def __init__(self, randomize=True, **kwargs):
+    def __init__(self, randomize=True, gait_path=gl.GAIT_PATH, **kwargs):
         self._randomize = randomize
+        self._gait = gl.GaitLibrary(gait_path) if gait_path and Path(gait_path).exists() else None
+        self._cycle = None
         super().__init__(**kwargs)
         model = self.model
         self._base_mass, self._base_inertia = model.body_mass.copy(), model.body_inertia.copy()
@@ -91,7 +97,14 @@ class LocoEnv(WalkEnv):
         return self.command
 
     def _sample_command(self):
-        return sample_loco_command(self.np_random, self._stand_episode)
+        command = sample_loco_command(self.np_random, self._stand_episode)
+        self._pick_cycle(command[0])
+        return command
+
+    def _pick_cycle(self, speed):
+        """The human stride to copy for an ordered forward speed (none if standing or backing)."""
+        self._cycle = (self._gait.pick(speed, self.np_random)
+                       if self._gait is not None and speed > gl.MIN_SPEED else None)
 
     def _speed(self):
         return float(np.hypot(self.command[0], self.command[1]))
@@ -106,9 +119,13 @@ class LocoEnv(WalkEnv):
         return gait_weight(self._speed()) * wr.no_fly_penalty(on_ground)
 
     def _reference_reward(self):
+        """Copy a real human stride of about this speed; else the simple walking pattern."""
         forward = self.command[0]
         if forward <= 0.3:
             return 0.0
+        if self._cycle is not None:
+            return self._gait.reward(self._cycle, self.phase - LIFT_OFF_PHASE,
+                                     self.data.qpos[7:7 + self.nu])
         return gait_weight(self._speed()) * wr.reference_reward(
             self.data.qpos[7:7 + self.nu], self._names, self.phase,
             float(np.clip(forward, 0.4, 1.5)))
@@ -128,6 +145,7 @@ class LocoEnv(WalkEnv):
         self._start_pushes(options, randomize)
         if "command" in options:
             self.command = tuple(float(v) for v in options["command"])
+            self._pick_cycle(self.command[0])
         self._pending = np.zeros(self.nu)
         return self._observe(self.last_action), {}
 
