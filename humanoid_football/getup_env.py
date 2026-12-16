@@ -73,9 +73,11 @@ class GetUpEnv(WalkEnv):
     first_stand_step = None     # step at which he first stood for 0.2 s (None until then)
     _ref = None                 # (motion, start frame) when this episode starts from a human pose
     mimic_scale = 1.0           # how much the copy-the-human reward counts
+    episode_steps = EPISODE_STEPS
+    _mode = None                # kind of start of this episode
 
     def __init__(self, ref_path=REF_PATH, **kwargs):
-        super().__init__(max_steps=EPISODE_STEPS, **kwargs)
+        super().__init__(max_steps=self.episode_steps, **kwargs)
         self._refs = mr.load_motions(ref_path) if ref_path and Path(ref_path).exists() else []
         low, high = self.model.actuator_ctrlrange.T
         self._ctrl_offset = np.clip(self.default_pos, low, high)
@@ -116,14 +118,13 @@ class GetUpEnv(WalkEnv):
             contacts, last_action]).astype(np.float64)
 
     def reset(self, seed=None, options=None):
-        if self._ref is not None and self.steps > 0:       # judge the try that just ended
-            self._difficulty.record(self.first_stand_step is not None)
+        self._record_try()
         super(WalkEnv, self).reset(seed=seed)
         options = options or {}
         self.put_ball([*FAR_AWAY, 0.11])
         mode = options.get("mode") or self._pick_mode()
-        self.assist = (float(options["assist"]) if "assist" in options
-                       else gr.sample_assist(self.np_random))
+        self._mode = mode
+        self.assist = self._sample_assist(options)
         self._ref = None
         if mode == "ref":
             self._start_from_reference()
@@ -137,6 +138,22 @@ class GetUpEnv(WalkEnv):
         self.first_stand_step = None
         self.last_action = np.zeros(self.nu)
         return self._observe(self.last_action), {"mode": mode}
+
+    def _record_try(self):
+        """Judge the try that just ended for the difficulty counter."""
+        if self._ref is not None and self.steps > 0:
+            self._difficulty.record(self.first_stand_step is not None)
+
+    def _sample_assist(self, options):
+        """Help level of the new episode (the gate asks for none)."""
+        if "assist" in options:
+            return float(options["assist"])
+        return gr.sample_assist(self.np_random)
+
+    def _help_force(self, pelvis_z):
+        """Upward help (N) on the pelvis this step."""
+        return max(gr.assist_force(self.assist, self._mass, self._upright(), pelvis_z),
+                   cur.lift_force(self.assist, self._difficulty.value, self._mass, pelvis_z))
 
     def _pick_mode(self):
         """Random start kind: a real human get-up pose part of the time, else the usual mix."""
@@ -217,9 +234,7 @@ class GetUpEnv(WalkEnv):
 
     def step(self, action):
         pelvis_z = self.data.xpos[self.pelvis][2]
-        self.data.xfrc_applied[self.pelvis, 2] = max(
-            gr.assist_force(self.assist, self._mass, self._upright(), pelvis_z),
-            cur.lift_force(self.assist, self._difficulty.value, self._mass, pelvis_z))
+        self.data.xfrc_applied[self.pelvis, 2] = self._help_force(pelvis_z)
         obs, reward, terminated, truncated, info = super().step(action)
         if info["success"]:
             truncated = True
@@ -239,23 +254,25 @@ class GetUpEnv(WalkEnv):
         limit = np.maximum(self.model.actuator_forcerange[:, 1], 1e-8)
         effort = float(np.mean((data.actuator_force / limit) ** 2))
         diff = np.asarray(action) - np.asarray(self.last_action)
-        reward = (gr.height_reward(pelvis_z, head_z) + gr.upright_reward(upright)
-                  + gr.post_standing_reward(standing, rot.T @ data.qvel[:3],
-                                            data.qvel[3:6], pose_err)
-                  + gr.support_reward(pelvis_z, data.xpos[self.pelvis][:2], feet_xy)
-                  - gr.ACTION_RATE_WEIGHT * float(np.sum(diff ** 2))
-                  - gr.SELF_CONTACT_WEIGHT * self._self_contact_count()
-                  - gr.EFFORT_WEIGHT * effort)
+        task = gr.height_reward(pelvis_z, head_z) + gr.upright_reward(upright)
+        style = gr.support_reward(pelvis_z, data.xpos[self.pelvis][:2], feet_xy)
+        smooth = -(gr.ACTION_RATE_WEIGHT * float(np.sum(diff ** 2))
+                   + gr.SELF_CONTACT_WEIGHT * self._self_contact_count()
+                   + gr.EFFORT_WEIGHT * effort)
+        after = gr.post_standing_reward(standing, rot.T @ data.qvel[:3], data.qvel[3:6], pose_err)
         info = {"fell": False, "standing": standing, "held": self.held,
                 "success": self.held >= HOLD_STEPS, "pelvis_z": float(pelvis_z),
                 "head_z": float(head_z), "upright": upright}
         bonus, cost = self._speed_terms()
-        reward += bonus - cost
+        task += bonus - cost
         info["time_cost"] = cost
         info["difficulty"] = self._difficulty.value
         if self._ref is not None:
             info["mimic"] = self._mimic(rot)
-            reward += info["mimic"]
+            task += info["mimic"]
+        groups = np.array([task, style, smooth, after])      # HoST's reward groups (see multicritic)
+        info["group_rewards"] = groups
+        reward = float(groups.sum())
         return reward, False, info
 
     def _speed_terms(self):

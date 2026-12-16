@@ -69,6 +69,20 @@
     "on_fail": "continue"
   },
   {
+    "name": "getup4",
+    "steps": 120000000,
+    "extend_steps": 60000000,
+    "max_extends": 2,
+    "train_args": [
+      "--getup",
+      "--host"
+    ],
+    "gate": [
+      "scripts/gate_getup.py"
+    ],
+    "on_fail": "continue"
+  },
+  {
     "name": "loco1",
     "init_from": "walk10",
     "steps": 60000000,

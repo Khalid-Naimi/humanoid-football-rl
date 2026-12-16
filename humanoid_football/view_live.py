@@ -3,7 +3,7 @@ import json
 import re
 from pathlib import Path
 
-MODES = ("--kick", "--getup", "--track", "--loco", "--walk")
+MODES = ("--kick", "--getup", "--track", "--host", "--loco", "--walk")
 NAME = re.compile(r"scripts/train\.py.*--name (\S+)")
 
 

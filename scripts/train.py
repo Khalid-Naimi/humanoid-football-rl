@@ -10,6 +10,8 @@ from humanoid_football.checkpoint import LatestSaver, mark_done
 from humanoid_football.env import FootballEnv
 from humanoid_football.getup_env import GetUpEnv
 from humanoid_football.getup_track_env import GetUpTrackEnv
+from humanoid_football.host_getup_env import HostGetUpEnv
+from humanoid_football.multicritic import MultiCriticPPO, new_multicritic_ppo
 from humanoid_football.init_utils import new_ppo, soften_stats, widened_start
 from humanoid_football.loco_env import LocoEnv
 from humanoid_football.kick_env import KickEnv
@@ -25,12 +27,17 @@ WALK_PPO = {"n_steps": 2048, "batch_size": 4096, "n_epochs": 5,
 # Kick copying: smaller starting noise (std e^-1 = 0.37 -> about 0.15 rad of correction).
 KICK_PPO = {**WALK_PPO, "policy_kwargs": {**WALK_PPO["policy_kwargs"],
                                           "log_std_init": -1.0}}
+# Get up from scratch (HoST): wider first moves, slightly faster learning, four critics.
+HOST_PPO = {**WALK_PPO, "learning_rate": 2e-4,
+            "policy_kwargs": {**WALK_PPO["policy_kwargs"], "log_std_init": -0.5}}
 
 
 def pick_stage(args):
     """(environment class, its arguments, PPO settings) for the chosen stage flag."""
     if args.kick:
         return KickEnv, {}, KICK_PPO
+    if args.getup and args.host:
+        return HostGetUpEnv, {}, HOST_PPO
     if args.getup:
         return (GetUpTrackEnv if args.track else GetUpEnv), {}, KICK_PPO
     if args.loco:
@@ -51,6 +58,8 @@ def main():
                         help="learn to stand up from the ground (ignores --stage)")
     parser.add_argument("--track", action="store_true",
                         help="with --getup: follow a human get-up clip (the robot sees the target)")
+    parser.add_argument("--host", action="store_true",
+                        help="with --getup: HoST recipe (no clips, fading pull, four critics)")
     parser.add_argument("--loco", action="store_true",
                         help="walk, run, back-pedal, side-step, pushes (ignores --stage)")
     parser.add_argument("--steps", type=int, default=1_000_000)
@@ -73,12 +82,13 @@ def main():
         model, env = widened_start(args.init, env, ppo_settings)
     elif source:
         env = VecNormalize.load(Path(source) / "vecnorm.pkl", env)
-        model = PPO.load(Path(source) / "model", env=env, device="cpu")
+        model = (MultiCriticPPO if args.host else PPO).load(Path(source) / "model", env=env,
+                                                              device="cpu")
         if args.init and not args.resume and args.loco:
             soften_stats(env, LocoEnv().new_obs_slots())
     else:
-        env = VecNormalize(env, norm_obs=True, norm_reward=True)
-        model = new_ppo(env, ppo_settings)
+        env = VecNormalize(env, norm_obs=True, norm_reward=not args.host)
+        model = (new_multicritic_ppo if args.host else new_ppo)(env, ppo_settings)
     # --resume keeps the old step count; --init and fresh runs count from 0
     model.learn(total_timesteps=args.steps, reset_num_timesteps=not args.resume,
                 callback=LatestSaver(out, every_steps=args.save_every))

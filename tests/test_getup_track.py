@@ -109,6 +109,18 @@ def test_train_script_picks_the_track_env_only_with_the_track_flag():
     spec = importlib.util.spec_from_file_location("train_script", "scripts/train.py")
     train = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(train)
-    flags = dict(kick=False, getup=True, loco=False, walk=False, stage=0)
+    flags = dict(kick=False, getup=True, loco=False, walk=False, stage=0, host=False)
     assert train.pick_stage(argparse.Namespace(track=True, **flags))[0] is GetUpTrackEnv
     assert train.pick_stage(argparse.Namespace(track=False, **flags))[0] is GetUpEnv
+
+
+def test_train_script_picks_the_host_recipe_with_the_host_flag():
+    import argparse
+    import importlib.util
+    from humanoid_football.host_getup_env import HostGetUpEnv
+    spec = importlib.util.spec_from_file_location("train_script", "scripts/train.py")
+    train = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(train)
+    args = argparse.Namespace(kick=False, getup=True, loco=False, walk=False, stage=0,
+                              track=False, host=True)
+    assert train.pick_stage(args)[0] is HostGetUpEnv
